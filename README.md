@@ -42,10 +42,23 @@
 
 ---
 
+## Overleaf LaTeX 包
+
+| 项 | 路径 / 链接 |
+|----|-------------|
+| Overleaf 工程目录 | `overleaf/` |
+| 一键上传 ZIP | `thesis_overleaf_pack.zip`（约 219 KB，含 17 张 PDF 图） |
+| 编译器 | **XeLaTeX**，主文件 `main.tex` |
+| 说明 | `overleaf/README.md` |
+
+上传 Overleaf：New Project → Upload Project → 选择 `thesis_overleaf_pack.zip`。
+
 ## 文档结构
 
 ```text
 README.md                          ← 本文件
+overleaf/                          ← LaTeX Overleaf 工程
+thesis_overleaf_pack.zip           ← Overleaf 上传包
 THESIS_OUTLINE.md                  ← 全文提纲
 THESIS_INNOVATION_SUMMARY.md         ← 创新点总结
 THESIS_EXPERIMENT_MAP.md           ← 实验映射表
