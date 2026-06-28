@@ -1,29 +1,309 @@
 \chapter{相关理论与数据集}
 \label{ch:background}
 
-\section{LoRa CSS 基本原理}
+本章系统介绍 LoRa 物理层与 chirp spread spectrum（CSS）基本原理、射频指纹（RFFI）的物理来源与任务定义，给出闭集识别与开放集认证的评价指标，并说明 OSU LoRa 公开数据集及本文实验协议。上述内容为第\ref{ch:ch3}--\ref{ch:ch5}章的方法设计与结果解读提供统一的符号体系与协议边界。
 
-LoRa 采用线性调频 chirp 扩频：发射端在带宽 $B$ 内调制 chirp，接收端 de-chirp 后 FFT 解扩。CSS 结构为 chirp-aware 深度模型提供先验。本文样本为固定长度复基带 IQ 窗口，可同步提取带外（OOB）功率谱。
+%==============================================================================
+\section{LoRa 与 CSS}
+\label{sec:ch2_lora_css}
 
-\section{射频指纹的物理来源}
+\subsection{LPWAN 与 LoRa 概述}
+\label{sec:ch2_lora_overview}
 
-设备可区分性来自 PA 非线性（谐波与带外再生）、I/Q 不平衡（镜像频率）、CFO（相位旋转）、相位噪声（谱线展宽）及滤波器滚降差异。接收机前端同样引入频率响应与噪声，在跨接收机场景中与设备指纹耦合。
+低功耗广域网络（LPWAN）面向海量物联网终端的长距离、低功耗连接需求\cite{zanella2014iot_smart_cities,augustin2016lora_survey}。与蜂窝物联网相比，LPWAN 强调终端电池寿命与广域覆盖，典型链路预算可达 150--160\,dB 量级。LoRa 在 Sub-GHz 非授权频段采用 CSS 物理层，配合 LoRaWAN 媒体接入与网络层协议\cite{lorawan_spec}，可在较低发射功率下实现公里级通信距离，已广泛应用于智能抄表、环境监测与资产追踪等场景\cite{zhang2019phy_layer_security_iot,tan2022lora_security}。从安全视角看，LoRaWAN 默认的 AES 会话密钥机制难以覆盖所有低成本终端，且密钥泄露后的撤销成本较高\cite{zhang2019phy_layer_security_iot,xie2021physical_layer_auth_survey}。与传统依赖预置密钥的逻辑层认证不同，射频指纹识别（RFFI）利用发射机硬件非理想性实现「设备即身份」，可作为 LoRa 终端物理层认证的补充手段\cite{xu2015device_fingerprinting_survey,brik2008wireless_device_id,jian2020deeplearning_rf_fingerprinting}。近年来，面向 LoRa 的深度学习 RFFI 研究快速涌现\cite{ahmed2024lora_rffi_survey,xie2024rffi_iot_survey,shen2021lora_jsac,alshawabka2021deeplora}，但真实部署中的跨日期漂移、跨接收机失配与未知设备接入仍构成严峻挑战\cite{elmaghbub2021lora_wild,hamdaoui2022deeplearning,alshawabka2020exposing_fingerprint,cekic2020robust_wireless_fingerprinting}。
 
-\section{闭集识别与开放集认证}
+\subsection{CSS 物理层与扩频增益}
+\label{sec:ch2_css_gain}
 
-闭集识别假设测试类与训练类相同，常用准确率和 Macro-F1。开放集认证需拒绝未知设备，评价 AUROC、EER、FAR、FRR 及 FPR@95TPR。阈值须在验证集选定，不得用测试集调参。
+CSS 将每个信息符号映射为一段带宽 $B$ 内的线性调频（chirp）波形，通过时间--带宽积 $BT$ 获得处理增益，在较低信噪比下仍可可靠解调\cite{goldsmith2005wireless_comm,augustin2016lora_survey,reynolds2002gaussian}。扩频增益使 LoRa 链路对窄带干扰与频率选择性衰落具有一定鲁棒性，但也意味着单个符号占用较长 airtime，RFFI 需在有限观测窗口内提取稳定特征\cite{shen2022scalable_lora_rffi,liu2020nbi_lora}。LoRa 支持多种扩频因子 SF 与带宽 $B\in\{125,250,500\}\,\mathrm{kHz}$ 配置；SF 越大，符号数 $M=2^{\mathrm{SF}}$ 越多、灵敏度越高，但数据率越低\cite{huang2021lora_phy,shen2021lora_jsac}。本文实验固定 SF7、带宽 $B=125\,\mathrm{kHz}$，与 OSU LoRa 数据集主流配置一致\cite{elmaghbub2021dataset_release,hamdaoui2020deep_nn_features}。CSS 信号在时频平面呈现结构化 chirp 形态，该结构先验可被 chirp-aware 深度模型利用\cite{shen2022scalable_lora_rffi,shen2021lora_spectrogram_cnn,ma2025contrastive_lora_rffi}，也是本文 RF-HSTU 架构引入 chirp 嵌入的动机之一。
 
-\section{OSU LoRa 数据集与实验协议}
+\subsection{LoRa Chirp 调制与解调}
+\label{sec:ch2_chirp}
 
-采用 OSU LoRa 公开数据集：多台发射机、多采集日、双接收机（RX1/RX2）。主要协议包括：
+设符号周期为 $T_s$，基带复包络的上 chirp 可写为
+\begin{equation}
+  s(t) = \exp\!\left(\mathrm{j}\,2\pi\left(f_0 t + \frac{k}{2}t^2\right)\right), \quad 0 \le t < T_s,
+  \label{eq:ch2_chirp}
+\end{equation}
+其中 $k=B/T_s$ 为 chirp 斜率，$f_0=-B/2$ 为起始频率偏移。LoRa 通过循环移位 chirp 起始频率编码 $M=2^{\mathrm{SF}}$ 个符号；移位步长为 $B/M$，对应频域 FFT 分辨率\cite{shen2021lora_jsac,huang2021lora_phy}。接收端将接收信号 $r(t)$ 与本地参考下 chirp $s^*(t)$ 共轭相乘（de-chirp），得到近似单音信号后再对时域采样做 FFT，即可在频域峰值处完成符号检测。该过程等价于匹配滤波，对 AWGN 信道具有最优检测性质\cite{goldsmith2005wireless_comm,proakis2008digital_comm}。图~\ref{fig:ch2_chirp} 给出了 up-chirp 与 down-chirp 的时频示意。
 
-\begin{itemize}
-  \item \textbf{Cross-day}：Train Day1--3，Val Day4，Test Day5；
-  \item \textbf{Cross-receiver}：源 RX 训练，目标 RX 测试；RCPA-T 采用 block-disjoint support/query；
-  \item \textbf{EM perturbation}：测试阶段合成 AWGN、CFO、窄带干扰等；
-  \item \textbf{Open-set}：20 known + 4 unknown 设备，3 seeds。
-\end{itemize}
+\begin{figure}[htbp]
+  \centering
+  \IfFileExists{../../assets/figures/ch02/fig2_1_lora_css_chirp.pdf}{%
+    \includegraphics[width=0.82\linewidth]{../../assets/figures/ch02/fig2_1_lora_css_chirp.pdf}%
+  }{%
+    \fbox{\parbox{0.82\linewidth}{\centering\vspace{1.8cm}
+    \textbf{见图2-1}\\[0.4em]
+    LoRa CSS 线性调频 chirp 时频示意图\\
+    \small（源文件：\texttt{assets/figures/ch02/fig2\_1\_lora\_css\_chirp.tex}，待编译为 PDF 嵌入）
+    \vspace{1.8cm}}}%
+  }
+  \caption{LoRa CSS 线性调频 chirp 时频示意图}
+  \label{fig:ch2_chirp}
+\end{figure}
 
+\subsection{本文信号表示与窗口化预处理}
+\label{sec:ch2_signal_repr}
+
+本文以固定长度复基带 IQ 片段作为基本样本。设采样率为 $f_s=1\,\mathrm{MS/s}$，每个窗口包含 $N=8192$ 个复采样点，对应时长约 $8.192\,\mathrm{ms}$，覆盖若干 chirp 符号的局部片段。记带内 IQ 窗口为 $\mathbf{x}_{\mathrm{IQ}}\in\mathbb{C}^{N}$，带外（Out-of-Band, OOB）功率谱特征为 $\mathbf{x}_{\mathrm{OOB}}\in\mathbb{R}^{d}$，二者由同一原始文件同步提取\cite{elmaghbub2020widescan,zhou2021robust_rffi_iotj,hamdaoui2020deep_nn_features}。IQ 分支保留 chirp 的时序相位结构，适合卷积与序列建模；OOB 分支强调 PA 非线性引起的带外再生，与带内形成互补\cite{elmaghbub2020widescan,shen2021lora_jsac}。原始采集文件通常包含数千个非重叠窗口（典型约 2441 窗/文件）；训练与评估阶段按 manifest 划分子集，第\ref{sec:ch2_protocol}节给出具体 split 规则。表~\ref{tab:ch2_symbols} 汇总本章主要符号。
+
+\begin{table}[htbp]
+  \centering
+  \caption{本章主要符号说明}
+  \label{tab:ch2_symbols}
+  \begin{tabular}{cl}
+    \toprule
+    符号 & 含义 \\
+    \midrule
+    $\mathbf{x}_{\mathrm{IQ}}$ & 带内复基带 IQ 窗口，$N=8192$ \\
+    $\mathbf{x}_{\mathrm{OOB}}$ & 带外功率谱特征向量 \\
+    $B$, SF & LoRa 信号带宽与扩频因子 \\
+    $\Delta f$ & 载波频偏（CFO） \\
+    $\mathcal{K}$, $\mathcal{U}$ & 开放集已知类与未知类集合 \\
+    $s(\mathbf{x})$ & 开放集认证得分函数 \\
+    $\boldsymbol{\mu}_c$, $\boldsymbol{\Sigma}$ & 类原型与嵌入协方差 \\
+    $K$ & 跨接收机少样本校准每设备标注窗口数 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+%==============================================================================
+\section{射频指纹物理机理}
+\label{sec:ch2_rffi_physics}
+
+\subsection{射频指纹概念与认证动机}
+\label{sec:ch2_rffi_concept}
+
+射频指纹源于射频前端与混频链路中不可避免的 manufacturing tolerance 与器件非理想性，使不同发射机在相同调制模板下仍呈现可区分的细微差异\cite{brik2008wireless_device_id,jian2020deeplearning_rf_fingerprinting,riyaz2018deep_cnn_radio_id}。与密码学认证相比，RFFI 无需在终端侧存储长期密钥，但指纹特征会随温度、老化、信道与接收机变化而漂移，因而必须在可复现实验协议下系统评估鲁棒性\cite{cekic2020robust_wireless_fingerprinting,elmaghbub2021lora_wild}。
+
+\subsection{功率放大器非线性}
+\label{sec:ch2_pa_nonlinear}
+
+功率放大器（PA）在饱和区呈现 AM--AM 与 AM--PM 非线性，使恒包络 chirp 产生谐波与互调产物，并在带外形成可观测的再生频谱\cite{razavi2011rf_microelectronics,elmaghbub2020widescan,ding2019specific_emitter}。从 Volterra 级数视角，非线性系统输出可视为输入信号各阶乘积的叠加，阶数越高，带外产物越远\cite{razavi2011rf_microelectronics}。WideScan 等工作表明，带外失真携带的设备判别信息有时与带内互补\cite{elmaghbub2020widescan,hamdaoui2020deep_nn_features}，这也是本文引入 OOB 分支的理论依据。PA 非线性强度随发射功率、偏置与温度变化，构成跨日期指纹漂移的来源之一\cite{hamdaoui2022deeplearning,elmaghbub2021lora_wild}。
+
+\subsection{I/Q 不平衡}
+\label{sec:ch2_iq_imbalance}
+
+正交调制器的增益不平衡 $\epsilon$ 与相位不平衡 $\phi$ 可在基带等效为
+\begin{equation}
+  \begin{bmatrix} I' \\ Q' \end{bmatrix}
+  =
+  \begin{bmatrix}
+    1 & 0 \\
+    \tan\phi & 1+\epsilon
+  \end{bmatrix}
+  \begin{bmatrix} I \\ Q \end{bmatrix},
+  \label{eq:ch2_iq_imbalance}
+\end{equation}
+从而在镜像频率处引入泄漏分量，造成频谱不对称\cite{schreier2008iq_imbalance,proakis2008digital_comm,razavi2011rf_microelectronics}。I/Q 不平衡在 IQ 平面表现为星座图沿某一轴拉伸或旋转，等价于镜像抑制比（IRR）下降\cite{xie2018coherent_rff_iotj}。对于 CSS 信号，I/Q 不平衡会改变 de-chirp 后 FFT 峰值的幅度与相位分布，进而影响深度分类器的类间边界\cite{xie2018coherent_rff_iotj,zhou2021robust_rffi_iotj,shen2021lora_spectrogram_cnn}。在 OSU 数据集中，不同设备的 I/Q 不平衡程度存在稳定差异，但也会随温度与发射功率缓慢漂移\cite{elmaghbub2021lora_wild}。
+
+\subsection{载波频偏与相位噪声}
+\label{sec:ch2_cfo_pn}
+
+本振频率偏差会在基带引入线性相位旋转。设真实 CFO 为 $\Delta f$，则观测信号可近似为
+\begin{equation}
+  \tilde{s}(t) = s(t)\,\exp\!\big(\mathrm{j}\,2\pi\Delta f\, t\big) + w(t),
+  \label{eq:ch2_cfo}
+\end{equation}
+其中 $w(t)$ 为噪声项。CFO 会破坏 chirp 与参考信号的相位相干性，等效于 de-chirp 后频域峰值偏移\cite{chen2021lora_cfo,shen2021lora_jsac}。当 $\Delta f$ 较大时，峰值可能跨越 FFT bin 边界，导致符号判决错误；在 RFFI 场景中，CFO 还会与设备本征频偏叠加，增加类内方差\cite{alshawabka2020exposing_fingerprint}。相位噪声则来自本振随机抖动，表现为谱线展宽与短时相位扩散\cite{borah2007phase_noise,razavi1997phase_noise,razavi2011rf_microelectronics}。第\ref{ch:ch5}章将 CFO 扰动作为重点失效模式，分析闭集识别与开放集认证的共同敏感区间。
+
+\subsection{滤波器与模拟前端差异}
+\label{sec:ch2_filter}
+
+声表面波（SAW）/BAW 滤波器、匹配网络与 PCB 走线的差异会改变通带 ripple 与群延迟，使带边形状与 OOB 滚降呈现设备特异性\cite{ding2019specific_emitter,hu2020rfid}。对于 LoRa 125\,kHz 带宽配置，带外 200--600\,kHz 区间的谱形对分类器尤为敏感\cite{elmaghbub2020widescan}，但同时也是接收机频率响应耦合最强的频段（见第\ref{sec:ch2_rx_coupling}节）。
+
+\subsection{接收机耦合与部署漂移}
+\label{sec:ch2_rx_coupling}
+
+除发射机非理想性外，接收机前端增益、滤波器与 ADC 也会调制观测指纹\cite{alshawabka2020exposing_fingerprint,shen2024receiveragnostic,ma2025receiver_independent_rffi}。可将接收过程抽象为设备指纹 $h_{\mathrm{tx}}$ 与接收机响应 $h_{\mathrm{rx}}$ 的级联，再叠加多径信道 $h_{\mathrm{ch}}$；在窄带 RFFI 中常假设 $h_{\mathrm{ch}}$ 在短时窗口内近似时不变，但 $h_{\mathrm{rx}}$ 在换机部署时发生系统性变化\cite{alshawabka2020exposing_fingerprint,ben2010domain_adaptation}。当训练与测试使用不同接收机时，设备--接收机响应卷积导致分布偏移，闭集准确率可接近 chance level\cite{yang2024cross_receiver_da,yang2025scrffi,ma2025cross_receiver_disentangle}。跨日期场景中，即使固定同一接收机，室温、本振漂移与天线环境变化仍会引起特征分布缓慢漂移\cite{elmaghbub2021lora_wild,hamdaoui2022deeplearning,cekic2020robust_wireless_fingerprinting}。本文在第\ref{ch:ch3}章聚焦 same-receiver cross-day，在第\ref{ch:ch4}章专门处理 cross-receiver 失配。
+
+%==============================================================================
+\section{RFFI 任务定义}
+\label{sec:ch2_task_def}
+
+\subsection{闭集设备识别}
+\label{sec:ch2_closed_set}
+
+\textbf{闭集识别}（closed-set identification）假设测试样本标签空间 $\mathcal{Y}_{\mathrm{test}}$ 与训练集相同，即 $\mathcal{Y}_{\mathrm{test}}=\mathcal{Y}_{\mathrm{train}}=\{1,\ldots,C\}$。给定分类器 $f_\theta:\mathbb{R}^{d}\rightarrow\mathbb{R}^{C}$，预测 $\hat{y}=\arg\max_{c} f_\theta(\mathbf{x})_c$。常用指标包括 Top-1 准确率与 Macro-F1\cite{jian2020deeplearning_rf_fingerprinting,sankhe2019oracle,riyaz2018deep_cnn_radio_id}。闭集假设隐含「所有测试设备均已登记并参与训练」，在物联网准入控制场景下通常不成立\cite{bendale2016open_set,li2021open_set_survey}。OSU LoRa 闭集实验含 $C=24$ 个设备类别，chance level 约为 $1/24\approx4.17\%$。
+
+\subsection{开放集设备认证}
+\label{sec:ch2_open_set}
+
+\textbf{开放集认证}（open-set authentication）要求对未登记设备执行拒识，同时正确接受已知设备\cite{bendale2016open_set,li2021open_set_survey,yang2020open_world}。设已知类集合为 $\mathcal{K}$，测试样本可能来自未知类 $\mathcal{U}$。系统需输出二元判决：接受（$\mathcal{K}$）或拒绝（$\mathcal{U}$），而非仅在 $\mathcal{K}$ 内 argmax。图~\ref{fig:ch2_openset} 对比了闭集识别与开放集认证的处理流程。
+
+\begin{figure}[htbp]
+  \centering
+  \IfFileExists{../../assets/figures/ch02/fig2_2_closed_vs_openset.pdf}{%
+    \includegraphics[width=0.88\linewidth]{../../assets/figures/ch02/fig2_2_closed_vs_openset.pdf}%
+  }{%
+    \fbox{\parbox{0.88\linewidth}{\centering\vspace{1.8cm}
+    \textbf{见图2-2}\\[0.4em]
+    闭集识别与开放集认证流程对比\\
+    \small（源文件：\texttt{assets/figures/ch02/fig2\_2\_closed\_vs\_openset.tex}）
+    \vspace{1.8cm}}}%
+  }
+  \caption{闭集识别与开放集认证流程对比}
+  \label{fig:ch2_openset}
+\end{figure}
+
+\subsection{跨域与跨接收机设定}
+\label{sec:ch2_domain_shift}
+
+按域偏移类型，本文区分：（1）\textbf{跨日期}（cross-day）：固定接收机，训练日与测试日不同，考察时间漂移\cite{elmaghbub2021lora_wild,cekic2020robust_wireless_fingerprinting}；（2）\textbf{跨接收机}（cross-receiver）：源接收机训练、目标接收机测试，考察前端频率响应失配\cite{shen2024receiveragnostic,yang2024cross_receiver_da,ma2025receiver_independent_rffi}；（3）\textbf{电磁扰动}（EM perturbation）：测试阶段对 IQ 施加合成 AWGN、CFO、窄带干扰等，考察复杂现场下的鲁棒性\cite{feng2018nbi,liu2020nbi_lora,hamdaoui2022deeplearning}。上述设定对应不同的域适应与鲁棒学习问题\cite{ben2010domain_adaptation,ganin2016domain_adversarial,liang2020shot}，实验结论不可混用：例如 cross-day 上的高准确率不能外推为 cross-receiver 或 open-set 下的可用性能。
+
+\subsection{文件级投票与样本组织}
+\label{sec:ch2_file_voting}
+
+每个原始采集文件包含多个窗口。为降低窗口级随机性，本文在评估阶段采用 \textbf{file-level mean-logits voting}：对同一文件内 $W$ 个窗口的分类 logits 取平均后再 argmax\cite{shen2022scalable_lora_rffi,alshawabka2021deeplora}。开放集评估默认每文件抽取 $W=256$ 个窗口（第\ref{ch:ch5}章）；cross-day 主实验训练阶段可使用更多窗口（典型约 2441 窗/文件）。
+
+%==============================================================================
+\section{评价指标}
+\label{sec:ch2_metrics}
+
+\subsection{闭集识别指标}
+\label{sec:ch2_closed_metrics}
+
+设测试集共 $N_{\mathrm{test}}$ 个文件，文件级预测 $\hat{y}_i$ 与真值 $y_i$ 一致时记为正确。文件级准确率（File-Acc）定义为
+\begin{equation}
+  \mathrm{Acc} = \frac{1}{N_{\mathrm{test}}}\sum_{i=1}^{N_{\mathrm{test}}}\mathbb{I}[\hat{y}_i = y_i].
+  \label{eq:ch2_acc}
+\end{equation}
+Macro-F1 对各类别精确率与召回率取算术平均，适用于类间样本不均衡时的补充报告\cite{shen2021lora_jsac,ma2025contrastive_lora_rffi}。
+
+\subsection{AUROC 与 ROC 曲线}
+\label{sec:ch2_auroc}
+
+开放集评估中，设得分函数 $s(\mathbf{x})$ 越大表示样本越倾向于已知类（方向需在实验中统一）。与闭集 Top-1 准确率不同，AUROC 不依赖单一阈值，而是综合反映全部阈值下的排序能力，适合比较 Prototype、Mahalanobis、MSP 等不同 scoring 函数\cite{hendrycks2017baseline,lee2018mahalanobis,wang2022ood_survey}。以已知类为正类、未知类为负类，在不同阈值 $\tau$ 下可绘制 ROC 曲线。真阳性率（TPR）与假阳性率（FPR）分别为
+\begin{equation}
+  \mathrm{TPR}(\tau)=\frac{\#\{x\in\mathcal{K}: s(x)\ge\tau\}}{|\mathcal{K}|}, \quad
+  \mathrm{FPR}(\tau)=\frac{\#\{x\in\mathcal{U}: s(x)\ge\tau\}}{|\mathcal{U}|}.
+  \label{eq:ch2_roc}
+\end{equation}
+AUROC 为 ROC 曲线下面积：
+\begin{equation}
+  \mathrm{AUROC}=\int_0^1 \mathrm{TPR}\big(\mathrm{FPR}^{-1}(u)\big)\,\mathrm{d}u,
+  \label{eq:ch2_auroc}
+\end{equation}
+取值越接近 1 表示已知/未知可分性越好\cite{hendrycks2017baseline,wang2022ood_survey}。
+
+\subsection{FAR、FRR 与 EER}
+\label{sec:ch2_far_frr}
+
+在固定阈值 $\tau$ 下，\textbf{假接受率}（False Acceptance Rate, FAR）与\textbf{假拒绝率}（False Rejection Rate, FRR）定义为
+\begin{equation}
+  \mathrm{FAR}(\tau)=\frac{\#\{x\in\mathcal{U}: s(x)\ge\tau\}}{|\mathcal{U}|}, \quad
+  \mathrm{FRR}(\tau)=\frac{\#\{x\in\mathcal{K}: s(x)<\tau\}}{|\mathcal{K}|}.
+  \label{eq:ch2_far_frr}
+\end{equation}
+\textbf{等错误率}（Equal Error Rate, EER）为 $\mathrm{FAR}(\tau)=\mathrm{FRR}(\tau)$ 时的错误率：
+\begin{equation}
+  \mathrm{EER}=\mathrm{FAR}(\tau^\star)=\mathrm{FRR}(\tau^\star), \quad \tau^\star=\arg\min_\tau\big|\mathrm{FAR}(\tau)-\mathrm{FRR}(\tau)\big|.
+  \label{eq:ch2_eer}
+\end{equation}
+此外，本文报告 FPR@95TPR，即在 $\mathrm{TPR}=95\%$ 时的 FPR，用于衡量高检出率下的误报水平\cite{lee2018mahalanobis,hendrycks2017baseline}。在物联网准入场景中，高 TPR 意味着尽可能少漏放未授权设备，而低 FPR 则控制对合法设备的误拒率\cite{zhang2019phy_layer_security_iot,xie2021physical_layer_auth_survey}。所有阈值 $\tau$ 须在\textbf{验证集}上选定，不得在测试集上调参；否则将产生乐观偏倚，无法反映真实部署性能\cite{bendale2016open_set,li2021open_set_survey}。
+
+\subsection{原型距离评分}
+\label{sec:ch2_prototype}
+
+基于嵌入 $\phi(\mathbf{x})\in\mathbb{R}^{d}$ 的原型方法在验证集上为每类 $c$ 估计类中心（原型）$\boldsymbol{\mu}_c$，测试样本得分可取到最近原型的负距离\cite{snell2017prototypical,ming2021proxies}：
+\begin{equation}
+  s_{\mathrm{proto}}(\mathbf{x}) = -\min_{c\in\mathcal{K}} \|\phi(\mathbf{x})-\boldsymbol{\mu}_c\|_2.
+  \label{eq:ch2_proto}
+\end{equation}
+配合验证集阈值，可实现 open-set 拒识。该方法与闭集 softmax 解耦，在第\ref{ch:ch5}章与 Mahalanobis、MSP、Energy 等基线对比\cite{hendrycks2017baseline,liu2020energy_ood}。
+
+\subsection{Mahalanobis 距离与 OOD 检测}
+\label{sec:ch2_maha}
+
+Mahalanobis 评分假设已知类嵌入在全局均值 $\boldsymbol{\mu}$ 附近服从近似高斯分布，协方差为 $\boldsymbol{\Sigma}$，则
+\begin{equation}
+  s_{\mathrm{maha}}(\mathbf{x}) = -(\phi(\mathbf{x})-\boldsymbol{\mu})^{\top}\boldsymbol{\Sigma}^{-1}(\phi(\mathbf{x})-\boldsymbol{\mu}).
+  \label{eq:ch2_maha}
+\end{equation}
+$\boldsymbol{\Sigma}$ 与 $\boldsymbol{\mu}$ 在验证集已知类样本上估计\cite{lee2018mahalanobis,wang2022ood_survey}。Mahalanobis 距离对特征尺度差异具有仿射不变性，在嵌入近似服从高斯且协方差估计稳定时效果较好\cite{lee2018mahalanobis,khosla2020supcon}。但在强域偏移（如 cross-receiver 或强 CFO 扰动）下，协方差矩阵可能病态或失配，导致 open-set 得分失真\cite{hendrycks2017baseline,liu2020energy_ood}。因此第\ref{ch:ch5}章将 Prototype 与 Mahalanobis 联合报告，并在 EM 应力下比较退化趋势。
+
+%==============================================================================
+\section{OSU LoRa 数据集}
+\label{sec:ch2_osu_dataset}
+
+\subsection{数据集来源与采集配置}
+\label{sec:ch2_osu_source}
+
+本文实验基于俄勒冈州立大学（Oregon State University, OSU）发布的 LoRa 射频指纹数据集\cite{elmaghbub2021dataset_release,elmaghbub2021lora_wild}。该数据集由 Elmaghbub 与 Hamdaoui 等团队系统采集并公开，包含多台商用 LoRa 发射机在不同日期、接收机、距离与室内外场景下的 IQ 记录\cite{elmaghbub2021dataset_release,hamdaoui2022deeplearning}。相较于小规模实验室采集，OSU 数据集覆盖了更长的日历跨度与多接收机配置，因而被广泛用于评估 RFFI 对部署变化的敏感性\cite{elmaghbub2021lora_wild,alshawabka2020exposing_fingerprint}。每条记录以复基带 IQ 序列存储，并附带设备 ID、采集日、接收机编号、扩频因子、距离与位置等元数据，便于按协议划分子集\cite{hamdaoui2020deep_nn_features}。该数据集亦被 Shen 等\cite{shen2021lora_jsac,shen2022scalable_lora_rffi}、Al-Shawabka 等\cite{alshawabka2021deeplora}及 Ma 等\cite{ma2025receiver_independent_rffi,ma2025contrastive_lora_rffi} 用作 LoRa RFFI 基准。
+
+\subsection{设备集合与类别映射}
+\label{sec:ch2_devices}
+
+原始数据集包含 25 台设备；其中 Device9 在 Day2 缺失，本文遵循 OSU 社区惯例将其排除，并将剩余设备重映射为 \textbf{24 类}（device 1--8, 10--25 $\rightarrow$ label 0--23）\cite{elmaghbub2021lora_wild,hamdaoui2020deep_nn_features}。开放集实验（第\ref{ch:ch5}章）进一步划分为 20 个已知类与 4 个未知类，采用 3 组独立 hold-out seed 以报告均值与标准差。
+
+\subsection{接收机与采集日程}
+\label{sec:ch2_receivers_days}
+
+Cross-day 主实验使用室内单接收机 \textbf{RX0}（manifest 中 \texttt{receiver=0}），连续 \textbf{5 个采集日}（Day1--Day5），每设备每 day 1 个文件，合计 \textbf{120 个文件}。该子集构成第\ref{ch:ch3}章主实验与第\ref{ch:ch5}章 EM/open-set 评估的基础\cite{elmaghbub2021lora_wild,paper1_placeholder}。Cross-receiver 实验使用 \textbf{RX1} 与 \textbf{RX2} 两台接收机，跨日合并后每设备 3 个文件，每方向共 72 文件\cite{elmaghbub2021dataset_release,yang2024cross_receiver_da}。需注意 manifest 中 RX0 与 RX1/RX2 编号体系不同：前者为 cross-day 室内单链路，后者为跨接收机迁移场景，正文表述时统一以 RX0/RX1/RX2 指代，避免与 LoRaWAN 网关编号混淆。
+
+\subsection{窗口化样本与元数据}
+\label{sec:ch2_windows}
+
+信号以 $f_s=1\,\mathrm{MS/s}$ 采样，SF7、$B=125\,\mathrm{kHz}$。每个 IQ 文件切分为 $N=8192$ 点的非重叠窗口；典型每文件约 2441 窗，对应同一设备在同一采集条件下的长时间连续发射\cite{elmaghbub2021dataset_release,hamdaoui2020deep_nn_features}。训练阶段可使用全部窗口以充分学习类内变化；测试阶段为控制计算开销，闭集 cross-day 评估使用 file-level 全窗口投票，而第\ref{ch:ch5}章 EM 与 open-set 评估默认每文件随机抽取 256 窗\cite{shen2022scalable_lora_rffi,alshawabka2021deeplora}。带内窗口 $\mathbf{x}_{\mathrm{IQ}}$ 用于时序建模，带外谱 $\mathbf{x}_{\mathrm{OOB}}$ 由 WideScan 思路在 200--600\,kHz 等带外区间提取\cite{elmaghbub2020widescan,zhou2021robust_rffi_iotj}。第\ref{ch:ch3}章主实验对 OOB 特征做 z-score 归一化；扰动与开放集评估在测试阶段施加额外处理（见第\ref{sec:ch2_protocol}节）。
+
+\subsection{实验子集统计}
+\label{sec:ch2_table_stats}
+
+表~\ref{tab:ch2_dataset} 汇总本文使用的 OSU LoRa 实验子集。数据来源为 \texttt{rf-hstu-lora} 仓库 manifest（branch \texttt{thesis-em-openset}）。
+
+\begin{table}[htbp]
+  \centering
+  \caption{OSU LoRa 数据集与本文实验子集统计}
+  \label{tab:ch2_dataset}
+  \small
+  \begin{tabular}{p{2.4cm}p{2.6cm}ccp{1.2cm}cp{1.6cm}p{2.2cm}}
+    \toprule
+    实验子集 & 协议名称 & 接收机 & 采集日 & 设备数 & 文件数 & 每设备文件 & 窗口/文件 & 使用章节 \\
+    \midrule
+    Cross-day 主实验 & \texttt{cross\_day\_source\_only} & RX0 & Day1--5 & 24 & 120 & 5 & $\sim$2441 & 第3、5章 \\
+    Cross-day oracle & \texttt{oracle\_target\_val} & RX0 & Day1--5 & 24 & 144 & --- & $\sim$2441 & 附录 \\
+    Cross-RX RX1$\rightarrow$RX2 & \texttt{cross\_receiver\_source\_only} & RX1$\rightarrow$RX2 & 跨日合并 & 24 & 72 & 3 & $\sim$2441 & 第4章 \\
+    Cross-RX RX2$\rightarrow$RX1 & \texttt{cross\_receiver\_source\_only} & RX2$\rightarrow$RX1 & 跨日合并 & 24 & 72 & 3 & $\sim$2441 & 第4章 \\
+    同 RX 上界 & \texttt{upper\_bound\_same\_receiver} & RX1/RX2 & --- & 24 & 72 & 3 & $\sim$2441 & 第4章附录 \\
+    Open-set & open-set split & RX0, Day5 & Day5 & 20+4 & 24 test & --- & 256 & 第5章 \\
+    EM perturbation & 合成扰动 eval & RX0, Day5 & Day5 & 24/20+4 & 同 test & --- & 256 & 第5章 \\
+    \bottomrule
+  \end{tabular}
+  \\[0.4em]
+  \footnotesize 注：Cross-day 划分 Train Day1--3 / Val Day4 / Test Day5；Open-set 含 3 组 unknown split seeds；EM 扰动仅在测试阶段施加。
+\end{table}
+
+%==============================================================================
+\section{实验协议总览}
+\label{sec:ch2_protocol}
+
+\subsection{Cross-day 协议}
+\label{sec:ch2_proto_crossday}
+
+Cross-day 协议用于第\ref{ch:ch3}章 same-receiver 闭集识别，核心问题是：在固定接收机 RX0 下，模型能否泛化到未参与训练的采集日（Day5）。Manifest：\texttt{cross\_day\_day1to5\_source\_only.csv}。划分规则：训练 Day1--3，验证 Day4，测试 Day5；24 类、RX0、120 文件（每设备 5 文件，每 day 1 文件）。该划分严格按日历日隔离，避免同一日的窗口同时出现在训练与测试中\cite{elmaghbub2021lora_wild,cekic2020robust_wireless_fingerprinting}。训练超参：batch size 128，学习率 $3\times10^{-3}$，80 epochs，5 随机种子；OOB 特征 z-score 归一化；评估采用 file-level mean-logits voting\cite{paper1_placeholder,shen2022scalable_lora_rffi}。该协议隔离日历时间漂移，是本文 OOB-guided RF-HSTU 的主基准。
+
+\subsection{Cross-receiver 与 RCPA-T}
+\label{sec:ch2_proto_crossrx}
+
+Cross-receiver 协议用于第\ref{ch:ch4}章，旨在量化「换接收机部署」导致的分布偏移，并在少样本标注下校准目标域原型。源接收机（RX1 或 RX2）上训练闭集分类器，目标接收机上测试；manifest 如 \texttt{rx1\_to\_rx2\_source\_only.csv}，每方向 72 文件、24 类。若不施加任何校准，source-only 迁移准确率常接近 chance level，且 RX1$\rightarrow$RX2 与 RX2$\rightarrow$RX1 方向可能高度不对称\cite{yang2025scrffi,ma2025cross_receiver_disentangle,shen2024receiveragnostic}。RCPA-T 少样本校准采用 \textbf{block-disjoint} 划分：support 与 query 窗口来自不重叠数据块，防止相邻窗口泄漏至 support 集\cite{snell2017prototypical,khosla2020supcon}。目标域每设备仅使用 $K$ 个 labeled 窗口估计类原型，对比 source-only、RCPA-S、linear probe、head fine-tuning 及 TTA/CORAL 等基线\cite{liang2020shot,wang2021tent,sun2016deepcoral,lim2023ttn}。
+
+\subsection{EM 扰动 Benchmark}
+\label{sec:ch2_proto_em}
+
+第\ref{ch:ch5}章在 Day5 测试集上施加可控合成扰动，构建闭集与开放集鲁棒性 benchmark。加性白高斯噪声（AWGN）模型为
+\begin{equation}
+  \tilde{\mathbf{x}} = \mathbf{x} + \mathbf{n}, \quad \mathbf{n}\sim\mathcal{CN}(0,\sigma_n^2\mathbf{I}),
+  \label{eq:ch2_awgn}
+\end{equation}
+其中 $\sigma_n^2$ 由目标信噪比 $\mathrm{SNR}=10\log_{10}(P_x/P_n)$ 控制\cite{goldsmith2005wireless_comm,reynolds2002gaussian,proakis2008digital_comm}。CFO 扰动按式\eqref{eq:ch2_cfo} 在 IQ 域施加线性相位旋转；窄带干扰（NBI）则在频域特定位置注入单音或窄带信号，模拟共存系统泄漏\cite{feng2018nbi,liu2020nbi_lora}。此外定义混合 stress 条件，同时叠加多种扰动以逼近复杂现场\cite{hamdaoui2022deeplearning}。闭集 EM 评估每文件 256 窗；开放集 under EM 在 10 种应力条件下重复认证评估，比较不同 scoring 函数的退化曲线。
+
+\subsection{Open-set 划分}
+\label{sec:ch2_proto_openset}
+
+Open-set 实验在 RX0 Day5 测试日上执行：20 known + 4 unknown 设备，3 组 unknown split seeds，以均值$\pm$标准差报告\cite{bendale2016open_set,yang2020open_world,li2021open_set_survey}。评分函数包括 Prototype（式\eqref{eq:ch2_proto}）、Mahalanobis（式\eqref{eq:ch2_maha}）、最大 Softmax 概率（MSP）与 Energy score 等\cite{hendrycks2017baseline,liu2020energy_ood,lee2018mahalanobis,snell2017prototypical}。阈值在验证集选定，报告 AUROC、EER、FAR/FRR 及 FPR@95TPR。EM-CR 模块仅作 debug 规模探索，不纳入 full training 主结论。
+
+%==============================================================================
 \section{本章小结}
+\label{sec:ch2_summary}
 
-本章介绍了 LoRa 物理层、射频指纹来源、闭集与开放集指标，以及本文采用的 split 协议，为后续三章实验提供统一术语与边界说明。
+本章介绍了 LoRa CSS 的 chirp 调制机理与本文 IQ/OOB 窗口化表示，从 PA 非线性、I/Q 不平衡、CFO、相位噪声与滤波器差异等方面阐述了射频指纹的物理来源，并讨论了接收机耦合导致的跨域漂移。在任务层面，区分了闭集识别与开放集认证，给出了 File-Acc、AUROC、FAR/FRR、EER、原型距离与 Mahalanobis 等评价指标及关键公式（式\eqref{eq:ch2_chirp}--\eqref{eq:ch2_maha}）。最后，基于 OSU LoRa 数据集说明了 24 设备、5 采集日、RX0 cross-day 120 文件等实验子集（表~\ref{tab:ch2_dataset}），并概述 cross-day、cross-receiver、EM 扰动与 open-set 四类协议。后续第\ref{ch:ch3}--\ref{ch:ch5}章将在此统一框架下展开方法设计与实验分析；各章开头将再次声明所采用的协议子集与评价指标，以避免结论混用。

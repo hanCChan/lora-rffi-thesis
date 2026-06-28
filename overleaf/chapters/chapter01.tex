@@ -3,34 +3,149 @@
 
 \section{研究背景}
 
-低功耗广域网络（LPWAN）是物联网大规模连接的重要基础设施。LoRa 基于 chirp spread spectrum（CSS）物理层，在 Sub-GHz 频段以较低发射功率实现公里级通信，已广泛应用于智能抄表、环境监测与资产追踪等场景。随着终端数量增长，\textbf{设备身份认证}成为网络安全与业务可信的前提。
+低功耗广域网络（Low-Power Wide-Area Network, LPWAN）是支撑物联网（Internet of Things, IoT）海量终端接入的关键基础设施之一。与蜂窝网络相比，LPWAN 以较低的数据速率、较长的电池寿命和较广的覆盖半径为设计目标，适用于传感数据间歇上报、资产追踪与远程抄表等典型业务\cite{zanella2014iot_smart_cities}。随着智慧城市、工业物联网与农业监测等应用的规模化部署，LPWAN 所承载的业务数据与网络资产价值持续上升，终端侧与网络侧的安全需求也日益突出\cite{yang2017iot_security_survey}。
 
-传统认证依赖预置密钥与数字证书。对于成本敏感、算力与存储受限的 LoRa 终端，纯密码方案在密钥分发与侧信道防护方面面临持续压力。射频指纹识别（RFFI）通过区分发射机硬件非理想性实现「设备即身份」，可作为逻辑层认证的物理层补充。
+\subsection{低功耗广域网络与物联网发展}
 
-\section{射频指纹认证与 LoRa 场景挑战}
+物联网将感知、通信与计算能力延伸至物理世界的各个角落，其连接规模已由早期的百万级终端扩展至数十亿量级。海量异构设备在地理上分散部署、在时间上长期在线，对通信技术的功耗、成本与覆盖能力提出了严苛约束。LPWAN 技术族正是在这一背景下发展起来的：其在 Sub-GHz 频段以较低发射功率实现公里级链路预算，使大量电池供电节点能够在无需频繁更换电池的前提下维持数年通信\cite{augustin2016lora_survey}。
 
-射频指纹源于功率放大器非线性、I/Q 不平衡、载波频偏（CFO）、相位噪声与滤波器响应等。LoRa RFFI 在真实部署中面临三类挑战：
+从网络架构看，LPWAN 通常采用星型或星型扩展拓扑，终端经网关汇聚后接入核心网或云平台。该架构降低了终端复杂度，却将接入控制、身份管理与数据汇聚压力集中于网关侧。因此，如何在资源受限条件下仍能保证「仅合法设备可接入、仅可信数据被处理」，成为 LPWAN 安全研究的核心议题之一\cite{tan2022lora_security}。
+
+\subsection{LoRa 技术特点与应用场景}
+
+在众多 LPWAN 方案中，LoRa（Long Range）基于线性调频扩频（Chirp Spread Spectrum, CSS）物理层，在相同频段与功率约束下具有较好的链路余量与抗干扰潜力\cite{petrovic2019lora_modulation}。LoRa 调制通过改变 chirp 起始频率编码信息，接收端经 de-chirp 与离散傅里叶变换完成解扩，对频率选择性衰落与窄带干扰具有一定鲁棒性。其物理层参数（带宽、扩频因子、编码率）可在速率与灵敏度之间灵活折中，适配不同业务场景\cite{augustin2016lora_survey}。
+
+LoRa 射频层与 LoRaWAN 网络层相分离：前者定义空中接口，后者规范入网、密钥管理与应用承载。LoRaWAN 规范定义了 OTAA/ABP 等入网模式及基于 AES 的消息完整性保护机制\cite{lorawan_spec}。在实际部署中，LoRa/LoRaWAN 已广泛应用于智能表计、环境监测、物流追踪与农业传感等领域。随着接入终端数量增长，伪造节点、克隆设备与未授权接入等威胁对业务连续性、计费公平性与数据完整性构成现实风险\cite{tan2022lora_security}。
+
+\subsection{设备身份认证的需求与紧迫性}
+
+设备身份认证是网络安全信任链的起点：网关或网络服务器需确认上行信号确实来自已登记的发射机，而非攻击者伪造或重放的射频发射。对于 LoRa 终端而言，认证需求具有双重属性。一方面，逻辑层认证（如 LoRaWAN Join 流程与消息完整性校验）在协议栈上层提供密码学保证；另一方面，物理层观测为认证提供了独立于比特级凭证的额外证据——即便攻击者获取或破解部分密钥材料，其发射链路的硬件特征仍可能与合法设备存在可测差异\cite{zhang2019phy_layer_security_iot}。
+
+然而，LoRa 终端普遍具有成本低、算力弱、存储小等特点，大规模密钥分发、证书更新与安全模块部署面临显著工程压力\cite{yang2017iot_security_survey}。此外，侧信道攻击、固件提取与供应链替换等威胁表明，仅依赖预置密钥难以覆盖全部攻击面。由此，学术界与工业界开始探索物理层安全补充手段，其中射频指纹识别（Radio-Frequency Fingerprint Identification, RFFI）通过挖掘发射机硬件非理想性实现「设备即身份」，受到广泛关注\cite{xie2021physical_layer_auth_survey,xu2015device_fingerprinting_survey}。需要强调的是，RFFI 旨在与传统密码认证形成互补，而非替代后者对语义安全、抗重放与密钥协商的保障；本文的研究定位亦遵循这一原则。
+
+\section{传统密码认证与物理层认证的互补关系}
+
+\subsection{LoRaWAN 逻辑层认证机制}
+
+LoRaWAN 在逻辑层定义了相对完整的设备管理与安全框架。终端入网时通过 AppKey/NwkKey 等根密钥派生会话密钥，后续上行帧可携带消息完整性码（MIC）以防止篡改\cite{lorawan_spec}。该机制在协议正确实现、密钥未泄露的前提下，能够为应用载荷提供较强的完整性保护。网络服务器侧还可结合 DevAddr、FCnt 等字段检测重放与异常行为。
+
+但从部署视角看，逻辑层安全的效果高度依赖终端实现质量：密钥硬编码、调试接口未关闭、Join 流程配置不当等问题在低成本硬件上并不罕见\cite{tan2022lora_security}。此外，LoRaWAN 主要保护有效载荷与部分 MAC 命令，对物理层波形本身的「发射源身份」并不直接约束——攻击者若具备相近的基带能力与密钥材料，仍可能以软件方式模拟合法设备的逻辑行为\cite{li2019phy_auth_iot}。
+
+\subsection{密码认证的局限与部署成本}
+
+纯密码方案在 LoRa 场景下面临以下结构性挑战。第一，大规模密钥生命周期管理成本高昂：每增加一台终端，均需完成密钥注入、对账、轮换与吊销流程，对运维体系提出持续要求\cite{yang2017iot_security_survey}。第二，低成本终端难以配备可信执行环境或硬件安全模块，密钥暴露面较大。第三，密码认证通常假设信道或协议层已建立可靠关联，对「射频层发射源是否与被登记硬件一致」这一物理事实缺乏直接检验\cite{xie2021physical_layer_auth_survey}。
+
+上述局限并不意味着应放弃密码认证；恰恰相反，在可证明安全框架内，密码学仍是构建可信通信的基石。本文所关注的物理层方法，是在既有逻辑层机制之外增加一道基于射频观测的校验环节，用于提升对克隆设备、伪造发射机与未登记硬件的检测能力\cite{liu2019wireless_phy_auth}。
+
+\subsection{物理层安全与射频指纹的概念}
+
+物理层安全利用无线信道的随机性与发射/接收硬件的不可克隆性，在信号层面提供附加保护\cite{zhang2019phy_layer_security_iot}。射频指纹（Radio-Frequency Fingerprint, RFF）指发射机在调制、上变频与功率放大过程中，由器件公差与工艺偏差引入的、可区分于其他设备的稳定特征\cite{brik2008wireless_device_id}。早在 2008 年，Brik 等即验证了利用 radiometric signature 进行无线设备识别的可行性\cite{brik2008wireless_device_id}；此后，随着软件无线电与深度学习的发展，RFFI 逐步从实验室走向更复杂的无线场景\cite{xu2015device_fingerprinting_survey}。
+
+与 MAC 地址、DevEUI 等逻辑标识不同，射频指纹绑定于模拟射频链路，难以通过简单的软件重配置完全消除\cite{pollet1995digital_communications}。在认证语境下，RFFI 可视为对「谁在发射」这一物理问题的统计判决：网关采集上行 IQ 波形或谱特征，与已登记设备模板比对，输出接受或拒绝结论\cite{xie2021physical_layer_auth_survey}。
+
+\subsection{RFFI 作为辅助因子而非替代方案}
+
+必须明确界定 RFFI 的能力边界。射频指纹认证无法单独提供现代密码协议所要求的机密性、完整性与抗重放保证；其对对抗性机器学习、环境漂移与接收机更换等因素敏感，误拒与误受风险需在系统层显式建模\cite{alshawabka2020exposing_fingerprint}。因此，合理的系统架构应使 RFFI 与 LoRaWAN 逻辑层凭证交叉验证：密码机制保障消息语义与密钥体系，物理层指纹用于检测「凭证与硬件是否一致」类异常\cite{zhang2019phy_layer_security_iot,li2019phy_auth_iot}。
+
+本文不声称 RFFI 已可完全替代传统认证，而是在可复现数据集与严格划分协议下，研究如何提升 LoRa RFFI 在复杂部署环境中的鲁棒性与可评估性，为后续与 LoRaWAN 安全模块融合提供算法与实验基础\cite{ahmed2024lora_rffi_survey}。
+
+\section{射频指纹认证的基本思路}
+
+\subsection{硬件非理想性与指纹形成机理}
+
+射频指纹源于发射链路中难以理想化的模拟与混合信号环节。功率放大器（PA）的非线性会在带内产生互调分量，并在带外再生谐波与杂散\cite{razavi2011rf_microelectronics}；正交调制器的 I/Q 不平衡会在镜像频率处引入泄漏\cite{schreier2008iq_imbalance}；本振源的相位噪声与载波频偏（Carrier Frequency Offset, CFO）会分别导致谱线展宽与星座图旋转\cite{borah2007phase_noise,rao2019cfo_estimation}；滤波器与匹配网络的频率响应差异则塑造各设备独特的幅度—频率轮廓\cite{goldsmith2005wireless_comm}。
+
+这些非理想性部分在制造阶段即已固化，部分随温度与老化缓慢漂移。对于 RFFI 而言，关键在于：在足够观测带宽与时间窗口内，上述效应叠加形成的统计模式在设备间可区分，且在正常部署条件下相对稳定\cite{xie2018coherent_rff_iotj}。LoRa 的 CSS 波形具有较长的符号时间与确定的 chirp 结构，为在带内 IQ 与带外（Out-of-Band, OOB）频域上提取设备相关特征提供了结构化先验\cite{elmaghbub2020widescan}。
+
+\subsection{射频指纹识别的典型流程}
+
+经典 RFFI 流水线包括信号采集、预处理、特征提取、分类或距离度量以及阈值判决\cite{xu2015device_fingerprinting_survey}。预处理阶段常进行带宽滤波、能量归一化、CFO 粗补偿与分段对齐；特征提取既可为手工设计的统计量（如高阶累积量、谱形状参数），也可为深度网络学习的嵌入向量\cite{riyaz2018deep_cnn_radio_id}。在闭集识别设定下，测试设备类别与训练集相同，评价指标多为准确率与 Macro-F1；在开放集认证设定下，系统还需对未登记设备输出拒识，需引入 AUROC、等错误率（EER）、误拒率（FRR）与误受率（FAR）等指标\cite{bendale2016open_set,hendrycks2017baseline}。
+
+认证场景与单纯识别存在差异：除识别已知类外，系统必须在未知类出现时保持可控的虚警水平，且阈值须在验证集上确定，避免测试集信息泄露\cite{li2021open_set_survey}。本文贯穿闭集与开放集两类设定，并在第~\ref{ch:ch5}~章重点讨论嵌入空间评分器在复杂扰动下的表现。
+
+\subsection{深度学习的引入与 LoRa RFFI 研究进展}
+
+深度学习显著提升了 RFFI 在复杂信道与多设备场景下的特征学习能力\cite{jian2020deeplearning_rf_fingerprinting}。Sankhe 等提出的 ORACLE 框架展示了卷积神经网络（CNN）在大规模射频数据集上的分类潜力\cite{sankhe2019oracle}；Riyaz 等进一步验证了深度 CNN 在无线电识别中的有效性\cite{riyaz2018deep_cnn_radio_id}。
+
+针对 LoRa 调制，Shen 等基于 JSAC 工作系统研究了深度学习驱动的 LoRa RFFI，并在后续工作中讨论可扩展性与信道鲁棒性问题\cite{shen2021lora_jsac,shen2022scalable_lora_rffi}。Elmaghbub 与 Hamdaoui 团队发布的 OSU LoRa 数据集及 WideScan 带外特征研究，揭示了 OOB 失真对设备分类的重要贡献\cite{elmaghbub2020widescan,elmaghbub2021dataset_release}，并指出真实部署变化会显著影响指纹可分性\cite{elmaghbub2021lora_wild,hamdaoui2022deeplearning}。Al-Shawabka 等通过 DeepLoRa 展示了数据增强与深度模型在大规模 LoRa 指纹识别中的潜力\cite{alshawabka2021deeplora}，同时亦强调无线信道对指纹可分性的调制作用\cite{alshawabka2020exposing_fingerprint}。
+
+近年来，对比学习、接收机无关建模与跨接收机迁移等方向持续受到关注\cite{ma2025contrastive_lora_rffi,ma2025receiver_independent_rffi,shen2024receiveragnostic}。Ahmed 等\cite{ahmed2024lora_rffi_survey}与 Xie 等\cite{xie2024rffi_iot_survey}的综述表明，LoRa RFFI 已从「实验室同条件识别」逐步转向「部署变化与开放环境鲁棒性」阶段，但距离可工程化部署仍有明显差距。
+
+\subsection{闭集识别与开放集认证}
+
+闭集识别假设测试样本必属于训练见过的 $N$ 个设备类别，优化目标为最小化分类错误率。该设定便于比较不同特征与网络结构，但无法直接回答认证系统最关心的两个问题：未知设备出现时系统是否会误接受？已知设备在扰动下是否会被误拒\cite{bendale2016open_set}？
+
+开放集认证（Open-Set Authentication）在闭集分类器之外引入拒识机制，要求对未登记设备维持较低 FAR，同时尽可能降低对已知设备的 FRR\cite{hendrycks2017baseline,li2021open_set_survey}。常用评分器包括 Softmax 最大概率（MSP）、能量分数、类原型距离与 Mahalanobis 距离等\cite{liu2020energy_ood,lee2018mahalanobis,snell2017prototypical}。本文在第~\ref{ch:ch5}~章将系统比较上述评分策略在 LoRa 开放集协议下的优劣，并强调阈值选择与已知/未知类划分对结论的影响。
+
+\subsection{带内与带外特征视角}
+
+LoRa 发射机的非线性失真不仅体现在带内星座与相位轨迹上，还会在带外频域形成具有设备差异的杂散结构\cite{elmaghbub2020widescan}。带内 IQ 特征对 CFO 与信道衰落敏感，但能保留 chirp 时域细节；带外谱特征对 PA 非线性与滤波器滚降更敏感，却易与接收机前端频率响应耦合\cite{hamdaoui2020deep_nn_features}。Elmaghbub 等\cite{elmaghbub2021lora_wild}指出，部署变化（日期、环境、接收机）对两类特征的影响路径并不相同，这为后续分章研究提供了物理依据：第~\ref{ch:ch3}~章侧重同接收机跨日条件下的带内—带外融合建模；第~\ref{ch:ch4}~章进一步诊断跨接收机场景下 OOB 路径上的接收机诱导特征纠缠。
+
+\section{LoRa RFFI 面临的三类挑战}
+
+尽管 LoRa RFFI 在同实验室、同接收机、同采集日的设定下已取得较高识别率\cite{shen2021lora_spectrogram_cnn,zhou2021robust_rffi_iotj}，但面向真实复杂部署环境时，现有方法仍面临三类相互关联而机理不同的核心挑战。本文围绕这三类挑战组织第~\ref{ch:ch3}--\ref{ch:ch5}~章的研究内容。
+
+\subsection{跨日期与环境变化}
+
+第一类挑战来自时间维度与传播环境的缓慢漂移。同一接收机在不同日期采集的数据，可能因温度变化、本振老化、天线位置微调、周围散射体变动等因素，导致等效信道与接收前端响应发生偏移\cite{elmaghbub2021lora_wild,cekic2020robust_wireless_fingerprinting}。在 OSU 等公开数据集中，「同接收机跨日」（same-receiver cross-day）已成为评估时间鲁棒性的标准协议：训练日与验证/测试日严格分离，以检验模型是否学到设备本质特征而非偶然的环境记忆\cite{elmaghbub2021dataset_release}。
+
+现有 CNN-IQ 等基线在跨日设定下性能波动较大，表明仅依赖带内时域特征难以稳定捕获慢变部署条件下的设备差异\cite{hamdaoui2022deeplearning}。针对该挑战，本文第~\ref{ch:ch3}~章提出带外频谱引导的 cross-attentive RF-HSTU 混合模型，通过融合 in-band IQ 与 OOB 谱证据并引入 chirp-aware 时序建模，提升 same-receiver cross-day 闭集识别性能。需要说明的是，该章成果针对跨日而非跨接收机泛化，二者不可混用评价。
+
+\subsection{跨接收机部署失配}
+
+第二类挑战来自接收机更换或异构网关并存带来的域偏移。新接收机的射频前端、本振与 ADC 会引入额外的频率响应与噪声特性，使观测到的「设备指纹 + 接收机指纹」联合分布相对训练域发生系统性改变\cite{alshawabka2020exposing_fingerprint,shen2024receiveragnostic}。在严格的 source-only 跨接收机测试下，闭集准确率可降至接近随机猜测水平，表明模型往往过拟合源接收机条件\cite{ma2025receiver_independent_rffi}。
+
+域适应、对比学习与接收机无关表征学习等方法部分缓解了该问题\cite{ma2025contrastive_lora_rffi,yang2024cross_receiver_da}，但在少样本、块不相交（block-disjoint）等更贴近工程约束的协议下，性能仍不稳定\cite{ben2010domain_adaptation,ganin2016domain_adversarial}。本文第~\ref{ch:ch4}~章从诊断视角出发，揭示 OOB 路径上存在接收机诱导的特征纠缠（receiver-induced feature entanglement），并提出 RCPA-T（Receiver-Calibrated Prototype Adaptation with Target support）方法，利用每设备少量目标接收机带标签窗口构造目标域原型，在 block-disjoint 协议下进行校准。本文不将 RCPA-T 表述为 source-free 方案，亦不对 receiver-invariant 作过强主张。
+
+\subsection{复杂电磁扰动与未知设备}
+
+第三类挑战来自现场电磁环境恶化与开放集身份空间。实际部署中，LoRa 上行可能同时受到加性白噪声、CFO 偏移、窄带干扰、相位噪声、I/Q 失衡、滤波器漂移及其复合应力影响\cite{goldsmith2005wireless_comm,proakis2008digital_comm}；闭集识别精度在这些扰动下显著退化\cite{wang2018channel_robust}。与此同时，认证系统必须拒绝未登记设备，否则攻击者只需模仿调制格式即可骗取接入\cite{bendale2016open_set,yang2020open_world}。
+
+现有工作对 LoRa RFFI 在统一扰动基准与开放集协议下的联合行为缺乏系统刻画\cite{ahmed2024lora_rffi_survey}。本文第~\ref{ch:ch5}~章构建复杂电磁扰动 benchmark，定义六类典型扰动及混合应力场景，在闭集鲁棒性、CNN-IQ 对比、开放集认证与扰动下 open-set 等维度开展评估，论证 Prototype / Mahalanobis 等嵌入空间评分相对 MSP / Energy 的优势，并分析 CFO 对已知类分类与未知拒识的双重破坏作用。扰动一致性训练（EM-CR）仅作初步探索，不作为本文主创新点。
+
+\section{本文研究内容}
+
+本文题目为「面向复杂部署环境的 LoRa 设备射频指纹鲁棒认证方法研究」，以 OSU LoRa 公开数据集及配套可复现实验协议为基础，围绕「带外证据 + 时序建模 + 跨域校准 + 复杂环境评估」四条主线展开，目标是在明确协议边界的前提下提高识别与拒识的可靠性，并诊断关键失效模式。全文研究内容概括如下。
 
 \begin{enumerate}
-  \item \textbf{跨日期/环境变化}：同接收机不同采集日之间的信道与前端漂移；
-  \item \textbf{跨接收机部署失配}：换用网关或接收机后观测分布系统性偏移；
-  \item \textbf{复杂电磁扰动与未知设备}：现场干扰与未登记设备使闭集假设失效。
+  \item \textbf{带外频谱引导的 RF-HSTU 鲁棒建模（第~\ref{ch:ch3}~章）}：针对同接收机跨日期漂移，提出 OOB-guided cross-attentive RF-HSTU 混合架构，融合 in-band IQ 与 OOB 谱特征，利用 cross-attention 缓解简单拼接导致的表征塌缩，在 same-receiver cross-day 协议下提升文件级闭集准确率。
+  \item \textbf{跨接收机失配诊断与 RCPA-T 校准（第~\ref{ch:ch4}~章）}：针对跨接收机域偏移，系统分析 OOB 路径上的接收机诱导特征纠缠，提出 RCPA-T 在 block-disjoint 少样本协议下利用目标接收机支持集构造设备原型并完成校准，对比 source-only 与多种域适应基线。
+  \item \textbf{复杂电磁扰动与开放集未知设备认证（第~\ref{ch:ch5}~章）}：建立 LoRa RFFI 电磁扰动评估协议，量化 AWGN、CFO、窄带干扰、相位噪声、I/Q 失衡、滤波器漂移及复合应力下的闭集退化规律；在 20 known + 4 unknown 开放集设定下比较多种评分器；分析 CFO 失效边界及 EM-CR 初步结果。
+  \item \textbf{统一术语、数据集与评价框架（第~\ref{ch:background}~章）}：给出 LoRa CSS 基础、指纹物理来源、闭集/开放集指标定义及 OSU 数据集划分说明，保证三章实验协议不混用、结论可对照。
 \end{enumerate}
 
-本文目标是在可复现协议下\textbf{提高鲁棒性}、\textbf{提供评估框架}并\textbf{分析失效模式}，而非声称已完全解决认证问题。
+上述内容共同服务于同一总体目标：在复杂部署条件下增强 LoRa RFFI 的可解释鲁棒性评估能力，为物理层辅助认证提供可复现的算法与基准，而非宣称已彻底解决 LoRa 设备认证问题\cite{xie2024rffi_iot_survey}。
 
-\section{本文研究内容与创新点}
+\section{主要创新点}
 
-\textbf{创新点一（第\ref{ch:ch3}章）}：OOB-guided cross-attentive RF-HSTU，提升 same-receiver cross-day 闭集识别。
+结合前述研究内容，本文主要创新点归纳如下。
 
-\textbf{创新点二（第\ref{ch:ch4}章）}：跨接收机失配诊断与 RCPA-T 少样本目标接收机原型校准。
+\textbf{创新点一（第~\ref{ch:ch3}~章）：}提出 OOB-guided cross-attentive RF-HSTU 混合架构，利用 in-band IQ 与 out-of-band spectral evidence 共同建模 LoRa 硬件指纹，并引入 chirp-aware 时序模块捕获 CSS 符号结构。在 same-receiver cross-day 设定与文件级投票协议下，所提方法取得 $75.0\pm5.3\%$ 的文件级准确率，较 CNN-IQ 基线（$54.2\pm14.2\%$）提升约 20.8 个百分点，且跨随机种子稳定性更好。
 
-\textbf{创新点三（第\ref{ch:ch5}章）}：复杂电磁扰动 benchmark、开放集未知设备认证与 CFO 失效分析；EM-CR 为初步探索。
+\textbf{创新点二（第~\ref{ch:ch4}~章）：}从诊断视角揭示 cross-receiver 迁移失败与 OOB 路径上接收机诱导特征纠缠的关联，提出 RCPA-T 方法，在 block-disjoint 少样本协议下利用每设备 $K$ 个目标接收机带标签窗口构造目标域原型。当 $K=20$ 时，闭集准确率可达 75.0\%，显著优于 source-only 近随机水平及多种同协议域适应基线，为跨接收机部署提供可操作的校准路径。
+
+\textbf{创新点三（第~\ref{ch:ch5}~章）：}构建面向 LoRa RFFI 的复杂电磁扰动 benchmark 与开放集未知设备认证协议，系统量化六类扰动及混合应力下的闭集退化与开放集拒识行为，证明 Prototype / Mahalanobis 等嵌入空间评分优于 MSP / Energy 等置信度启发式方法，并指出 CFO 是当前系统最强 failure mode——同时恶化已知类分类与未知类拒识。EM-CR 扰动一致性训练仅报告初步探索性结果，不作为已通过验证的主方法。
+
+三项创新点分别对应第~\ref{ch:ch3}--\ref{ch:ch5}~章，在协议上相互独立、在物理机理上前后衔接：跨日鲁棒建模为跨接收机与复杂扰动评估提供更强骨干与嵌入空间；跨接收机诊断深化了对 OOB 特征耦合的理解；复杂环境 benchmark 则检验前述方法在更苛刻条件下的边界。
 
 \section{论文结构安排}
 
-第\ref{ch:background}章介绍 LoRa CSS、指纹来源、评价指标与 OSU 数据集协议；第\ref{ch:ch3}--\ref{ch:ch5}章分别对应三项创新点；第\ref{ch:conclusion}章总结全文并展望。
+全文共分六章，结构安排如下。
+
+\textbf{第 1 章 绪论。}阐述 LoRa 物联网背景、密码认证与 RFFI 的互补关系、射频指纹基本思路、三类部署挑战及本文研究内容与创新点。
+
+\textbf{第 2 章 相关理论与数据集。}介绍 LoRa CSS 原理、射频指纹物理来源、闭集与开放集评价指标，以及 OSU LoRa 数据集与 cross-day、cross-receiver、EM perturbation、open-set 等划分协议\cite{elmaghbub2021dataset_release}。
+
+\textbf{第 3 章 带外频谱引导的 RF-HSTU 鲁棒建模。}对应创新点一，给出问题定义、模型架构、训练流程、主结果与消融实验，并讨论 cross-receiver stress 下的局限。
+
+\textbf{第 4 章 跨接收机失配诊断与 RCPA-T 校准。}对应创新点二，分析接收机诱导 OOB 纠缠机理，阐述 RCPA-T 算法与 block-disjoint 协议，报告与域适应、测试时自适应等基线的对比结果。
+
+\textbf{第 5 章 复杂电磁扰动与开放集未知设备认证。}对应创新点三，定义扰动模型与开放集协议，报告闭集鲁棒性、CNN 对比、开放集认证及 EM 应力下 open-set 实验，并讨论 CFO 失效与 EM-CR 初步工作。
+
+\textbf{第 6 章 总结与展望。}总结全文工作、创新点与不足，展望未来在统一认证框架、野外开放集与波形级补偿等方向的研究。
 
 \section{本章小结}
 
-本章阐述了 LoRa 物联网设备认证背景、RFFI 思路及三类部署挑战，概述研究内容与创新点，并说明章节安排。
+本章从 LPWAN 与 LoRa 物联网部署背景出发，说明了设备身份认证的现实需求，并论证了射频指纹认证对传统密码手段的补充价值——RFFI 与密码学认证相互补充，而非相互替代\cite{xie2021physical_layer_auth_survey,zhang2019phy_layer_security_iot}。在此基础上，本章梳理了射频指纹的形成机理、典型识别流程、深度学习驱动的 LoRa RFFI 研究进展，以及闭集识别与开放集认证、带内与带外特征等关键概念\cite{ahmed2024lora_rffi_survey,shen2021lora_jsac}。
+
+针对复杂部署环境，本章归纳了跨日期与环境变化、跨接收机部署失配、复杂电磁扰动与未知设备三类挑战，并明确将其分别对应于第~\ref{ch:ch3}--\ref{ch:ch5}~章的研究主线。最后，本章概述了本文研究内容、三项主要创新点与章节安排。全文强调在可复现协议下提高 LoRa RFFI 的鲁棒性与可评估性，诚实报告失效模式与方法边界，为后续章节的技术细节与实验分析奠定基础。

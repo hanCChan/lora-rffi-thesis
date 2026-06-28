@@ -1,22 +1,127 @@
 \chapter{总结与展望}
 \label{ch:conclusion}
 
+%==============================================================================
 \section{全文工作总结}
+\label{sec:ch6_summary}
 
-本文围绕 LoRa 设备射频指纹在复杂部署条件下的认证可靠性，从跨日建模、跨接收机校准与复杂电磁/open-set 评估三条主线展开，强调可复现协议与诚实失效分析。
+物联网低功耗广域网络的规模化部署，使 LoRa 终端身份可信成为网络侧接入控制的关键环节。传统 LoRaWAN 逻辑层认证依赖预置密钥与消息完整性保护，但在低成本硬件、密钥生命周期管理与物理层发射源核验等方面仍存在结构性缺口。射频指纹识别（RFFI）通过挖掘发射机硬件非理想性，为「谁在发射」这一问题提供了独立于比特级凭证的统计证据，有望与传统密码机制形成互补。
 
-\section{创新点回顾}
+本文围绕「\textbf{面向复杂部署环境的 LoRa 设备射频指纹鲁棒认证}」这一主题，在 OSU LoRa 数据集及可复现实验协议下，从\textbf{时间漂移（跨日）}、\textbf{空间失配（跨接收机）}与\textbf{复杂电磁环境及开放集身份}三个维度递进展开研究。全文不追求单一「端到端万能模型」，而是采用\textbf{问题分解 + 协议化评估 + 诚实失效分析}的研究范式：每一章均明确实验边界、报告负结果与 near-chance 现象，使结论在答辩与审稿语境下可辩护、可复现。
 
-\textbf{创新点一}：OOB-guided RF-HSTU，cross-day $75.0\pm5.3\%$ vs CNN $54.2\pm14.2\%$。
+具体而言，第~\ref{ch:ch3}~章针对 same-receiver cross-day 闭集识别，提出 OOB-guided cross-attentive RF-HSTU 混合架构，融合带内 IQ 与带外谱证据，并引入 chirp-aware 时序建模以捕获 CSS 符号结构。第~\ref{ch:ch4}~章针对 cross-receiver 迁移失败，诊断 OOB 路径上的接收机诱导特征纠缠，并提出 RCPA-T 目标接收机原型校准方法，在 block-disjoint 少样本协议下恢复可用识别性能。第~\ref{ch:ch5}~章在固定主干 checkpoint 上构建多类型 EM perturbation benchmark，扩展开放集未知设备认证，比较 Prototype、Mahalanobis、MSP 与 Energy 等评分器，并标定 CFO 等系统级失效模式。
 
-\textbf{创新点二}：OOB 纠缠诊断 + RCPA-T，$K{=}20$ 时 $75.0\%$ vs source-only $\sim$20\%。
+三条主线在逻辑上前后衔接：跨日建模提供可迁移的嵌入与分类器；跨接收机诊断揭示 OOB 纠缠机理并给出目标侧校准；复杂 EM 与 open-set 评估则在前述能力之上检验「现场还能不能用、未知设备能否拒识」。这一链条为 LoRa 物理层安全研究提供了从算法到评估的完整参考，而非宣称已彻底解决设备认证问题。
 
-\textbf{创新点三}：EM benchmark + open-set；Proto AUROC $0.917$；CFO 双崩溃；EM-CR 为 future work。
+%==============================================================================
+\section{创新点一：OOB-guided RF-HSTU 跨日鲁棒建模}
+\label{sec:ch6_innov1}
 
-\section{不足与展望}
+\textbf{核心思想：}利用带外（Out-of-Band, OOB）频谱失真作为设备相关证据，通过 cross-attention 与 in-band IQ 时序表征（RF-HSTU）融合，避免简单拼接导致的表征塌缩。
 
-数据集规模与接收机数量有限；open-set unknown 为 hold-out 设备；CFO 鲁棒性不足；EM-CR 未形成稳定方法。展望：多接收机采集、波形级 CFO 补偿、receiver-statistics 校准、开放集阈值自适应及与 LoRaWAN 认证融合。
+\textbf{主要结果：}在 same-receiver cross-day 闭集协议下（Train Day1--3 / Val Day4 / Test Day5，文件级 mean-logits voting，5 seeds），所提方法文件级准确率 \textbf{$75.0\pm 5.3\%$}，较 CNN-IQ 基线 \textbf{$54.2\pm 14.2\%$} 提升约 \textbf{20.8 个百分点}；bootstrap 95\% 置信区间约为 $[+9.2,+32.5]$ pp。消融实验表明：cross-attention 融合稳定优于 concat（后者 collapse 至 9--18\%）；OOB 分支贡献明确（无 OOB 的 RF-HSTU 为 $66.7\pm 3.4\%$）。
 
+\textbf{诚实边界：}strict cross-receiver stress 下性能仍 near chance（如 RX1$\rightarrow$RX2 约 $18.1\pm 3.9\%$），且 RX 方向不对称——\textbf{不能声称 receiver-invariant}。该 limitation 直接引出第~\ref{ch:ch4}~章的失配诊断与校准需求。
+
+%==============================================================================
+\section{创新点二：跨接收机诊断与 RCPA-T 校准}
+\label{sec:ch6_innov2}
+
+\textbf{核心思想：}跨接收机失败并非简单「数据分布偏移」，而是 OOB 路径同时编码设备与接收机信息，导致 fused 嵌入几何崩溃。在冻结第~\ref{ch:ch3}~章主干的前提下，利用每设备 $K$ 个 labeled target-receiver windows 估计目标接收机类原型 $\boldsymbol{\mu}_c^{(t)}$，推理时采用最近原型分类（RCPA-T）。
+
+\textbf{诊断证据：}OOB 接收机探针准确率 \textbf{72.7\%}；跨 RX fused 嵌入类内/类间距离比 collapse（约 0.22）；预测分布高度集中（top-1 mass 约 95.8\%）。上述现象共同支持 receiver-induced feature entanglement 假设。
+
+\textbf{主要结果：}block-disjoint 协议下，source-only 闭集约 19--21\%（near chance）；RCPA-T pooled $K{=}5/10/20$ 分别为 \textbf{58.3\% / 69.4\% / 75.0\%}。同协议 $K{=}5$ 时 linear probe 59.0\% 略高于 RCPA-T 58.3\%（约 0.7 pp，在 seed 方差内），须诚实报告。
+
+\textbf{诚实边界：}方法\textbf{非 source-free}，需要目标域 labeled windows；实验仅覆盖 RX1/RX2 双向；未与第~\ref{ch:ch5}~章 EM 及 open-set 联合评估。
+
+%==============================================================================
+\section{创新点三：复杂电磁扰动 benchmark 与开放集认证}
+\label{sec:ch6_innov3}
+
+\textbf{核心思想：}第三创新点定位于\textbf{评估协议 + 开放集认证 + embedding scorer + 失效分析}，而非 EM-CR 新模型成功。在第~\ref{ch:ch3}~章 Ours 模型（无 EM 专项训练）上，测试阶段施加 AWGN、CFO、NBI、相位噪声、IQ imbalance、filter drift 及 mixed stress，并扩展 20 known + 4 unknown 的开放集协议。
+
+\textbf{闭集 EM 主要结果（冻结数值）：}Clean \textbf{83.3\%}；AWGN 30\,dB \textbf{70.8\%}；CFO $\epsilon_{\mathrm{CFO}}\geq 0.003$ \textbf{4.2\%}；NBI SIR 10\,dB \textbf{87.5\%}。Ours 相对 CNN-IQ 在 NBI 10\,dB 上优势最大（+58.3 pp），但 CFO 0.003 下两者共同失效。
+
+\textbf{开放集主要结果（冻结数值）：}Prototype AUROC \textbf{$0.917\pm 0.059$}，Mahalanobis 0.913，MSP \textbf{0.425}，Energy 0.575——嵌入距离评分明显优于 Softmax 置信度。CFO 0.003 下 known \textbf{3.3\%} 与 AUROC \textbf{0.492} 双崩溃，为当前系统最强 failure mode。
+
+\textbf{EM-CR 负结果：}smoke 实验（强 CFO + 全主干微调）致 clean 83.3\%$\rightarrow$20.8\%；保守 debug suite（冻结主干、head-only）无稳定鲁棒增益。\textbf{不作为主结论}，仅作 future work 讨论。
+
+%==============================================================================
+\section{实验结果总结}
+\label{sec:ch6_results}
+
+表~\ref{tab:ch6_summary} 汇总全文关键数值。读者须注意：表中各行对应\textbf{不同实验协议}，不可混为一谈（详见附录~\ref{app:protocol}）。
+
+\begin{table}[htbp]
+  \centering
+  \caption{全文核心实验结果对照（协议各异，勿直接混比）}
+  \label{tab:ch6_summary}
+  \begin{tabular}{lll}
+    \toprule
+    维度 & 关键数值 & 含义 \\
+    \midrule
+    Cross-day（Ch3） & 75.0\% vs 54.2\% & 同 RX 跨日建模有效 \\
+    Cross-RX source-only（Ch4） & $\sim$20\% & 无校准不可用 \\
+    RCPA-T $K{=}20$（Ch4） & 75.0\% & 少样本目标校准可恢复 \\
+    EM clean（Ch5） & 83.3\% & 单 seed，256 win/file \\
+    EM CFO 0.003（Ch5） & 4.2\% & 系统级瓶颈 \\
+    Open-set Proto（Ch5） & 0.917 AUROC & 嵌入距离适合认证 \\
+    EM-CR smoke（Ch5） & 83.3$\rightarrow$20.8\% & 负结果，非主方法 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+从工程视角看，本文给出的启示包括：（1）OOB 与 cross-attention 对跨日漂移有效，但不能自动解决跨 RX；（2）目标侧少量 labeled 校准可显著恢复 cross-RX 性能，但需明确标签假设；（3）CFO 是 EM 与 open-set 的共同瓶颈，优先于更换分类器或评分器；（4）开放集认证应使用 Prototype/Mahalanobis 等几何评分，而非仅依赖 MSP。
+
+%==============================================================================
+\section{不足与局限}
+\label{sec:ch6_limitations}
+
+尽管全文在协议化评估与诚实报告方面做了较多努力，仍存在以下局限，需在解读结论与外推应用时保持克制。
+
+\textbf{（1）数据集规模与场景覆盖有限。}OSU LoRa 设备数、采集天数与环境类型有限，结论向更大规模商用网络外推时需谨慎。部署 LOCO 扩展虽显示一定泛化，但 outdoor 等场景下 Hybrid 甚至劣于 CNN，不宜过度声称 location-robust。
+
+\textbf{（2）跨接收机实验仅 RX1/RX2。}两接收机、单一数据集上的 RCPA-T 成功不能等同于多厂商网关、多天线配置下的普适校准方案。无标签对齐 baseline 约 20--25\%，表明 source-free 跨 RX 仍远未解决。
+
+\textbf{（3）开放集 unknown 为 hold-out 已采集设备。}测试 unknown 类来自同一采集 campaign 的设备子集，而非真实野外未知型号或对抗性伪造硬件。AUROC 0.917 反映的是「已知协议下的可分性」，而非实战认证系统的最终安全余量。
+
+\textbf{（4）CFO 鲁棒性不足。}当前特征提取与模型均未在强 CFO 下保持可用；闭集与 open-set 在 $\epsilon_{\mathrm{CFO}}\geq 0.003$ 处双崩溃，说明需波形级补偿或同步增强，而非仅靠深度网络隐式学习。
+
+\textbf{（5）EM-CR 未形成稳定方法。}扰动一致性训练在小样本与强 CFO 下易导致灾难性遗忘或无效微调，本文仅作 preliminary 负结果，不纳入创新点核心。
+
+\textbf{（6）认证系统要素不全。}本文聚焦 RFFI 识别与拒识算法，未实现与 LoRaWAN 密钥体系、重放防护、在线阈值管理与安全审计的完整融合。RFFI 应定位为辅助因子，而非替代密码认证。
+
+\textbf{（7）三章协议各异。}Cross-day、cross-receiver、EM/open-set 在 split、窗口数、K-shot、归一化方式上均不同（附录~\ref{app:protocol}）。读者与后续研究者须严格区分协议后再对比数值。
+
+%==============================================================================
+\section{未来展望}
+\label{sec:ch6_future}
+
+基于上述不足与实验观察，未来工作可从以下方向展开。
+
+\textbf{（1）多接收机、多场景采集与诊断指标迁移。}扩展 RX 数量、厂商与环境类型，验证 OOB 纠缠诊断指标与 RCPA-T 是否仍成立，并探索 receiver-statistics 校准以向 source-free 靠拢。
+
+\textbf{（2）波形级 CFO 补偿与同步增强。}在特征提取前估计并补偿载波频偏，或引入 chirp-template 对齐，以缓解当前最强 failure mode。该方向在第~\ref{ch:ch5}~章已明确为优先于 EM-CR 的物理层手段。
+
+\textbf{（3）开放集阈值自适应与应力感知认证。}随 AWGN/CFO 等环境应力动态调整拒识阈值，降低 FAR/FRR 波动；结合 conformal prediction 或贝叶斯不确定性估计，提升认证决策的可解释性。
+
+\textbf{（4）课程式 EM 增强与 teacher--student 蒸馏。}替代简单 EM-CR，在冻结主干前提下渐进引入扰动视图，避免灾难性遗忘；亦可探索对比学习预训练以改善嵌入空间 open-set 几何。
+
+\textbf{（5）与 LoRaWAN 认证体系融合。}将 RFFI 评分作为 Join 或会话建立时的辅助因子，与 DevAddr、FCnt、MIC 等逻辑层字段交叉验证，形成「密码 + 物理」双层门禁。
+
+\textbf{（6）更大规模跨数据集预训练。}利用多数据集 RF 基础模型提升小样本校准上限，并系统评估预训练表征在 EM 与 open-set 下的迁移行为。
+
+%==============================================================================
+\section{结束语}
+\label{sec:ch6_closing}
+
+本文在可复现协议下，为 LoRa RFFI 提供了从同接收机鲁棒建模、跨接收机少样本校准到复杂电磁与开放集评估的完整研究链条。实验既报告了 cross-day +20.8 pp、RCPA-T $K{=}20$ 75.0\%、Prototype AUROC 0.917 等显著增益，也标定了 CFO 双崩溃、cross-RX near chance、EM-CR 遗忘等失效边界。
+
+硕士论文的学术贡献，在于\textbf{提高特定协议下的鲁棒性、提供可复现评估框架、诊断失效机理并诚实报告负结果}，而非宣称已彻底解决 LoRa 设备认证问题。希望本工作为后续 LoRa 物理层安全、物联网接入控制与射频指纹标准化研究提供基准、方法与经验参考；亦期待更多工作在 CFO 补偿、多接收机扩展与系统级部署方面接续本文未竟之处。
+
+%==============================================================================
 \section{本章小结}
+\label{sec:ch6_chapter_summary}
 
-本文提供了 LoRa RFFI 从建模到评估的完整链条与性能边界，为后续物理层安全研究提供基准与经验参考。
+本章总结了全文工作、三项创新点与核心实验数值，分析了数据集、协议与方法上的七类不足，并展望了 CFO 补偿、多接收机扩展、开放集阈值自适应、课程式 EM 增强与 LoRaWAN 融合等方向。全文以问题分解与协议化评估为纲，完成了从建模、校准到复杂环境边界的递进论证，为 LoRa 射频指纹鲁棒认证研究提供了可辩护、可复现的硕士论文级参考。

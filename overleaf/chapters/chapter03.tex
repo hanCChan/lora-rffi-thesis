@@ -1,71 +1,463 @@
 \chapter{带外频谱引导的 RF-HSTU 鲁棒建模}
 \label{ch:ch3}
 
-本章对应 Paper 1 / IoTJ 主体，关注 \textbf{same-receiver cross-day} 闭集识别。
+本章对应 Paper~1 / IoTJ 投稿主体，聚焦\textbf{同接收机跨日期}（same-receiver cross-day）闭集设备识别问题。在第\ref{ch:background}章已建立的 LoRa CSS 原理、射频指纹物理来源与 OSU 数据集协议基础上，本章首先形式化问题定义与研究动机，随后给出 OOB-guided cross-attentive RF-HSTU 混合架构的完整建模细节，并在 cross-day 主协议下报告主实验、消融、部署偏移扩展与跨接收机 stress test。需要强调的是：本章结论针对\textbf{固定接收机、跨采集日}的时间漂移场景；strict cross-receiver 迁移不在本章解决范围内，相关局限将在第\ref{sec:ch3_crossrx}节诚实讨论，并在第\ref{ch:ch4}章展开诊断与校准。
 
-\section{问题定义}
+全章结构安排如下：第\ref{sec:ch3_problem}--\ref{sec:ch3_input}节界定问题与输入表示；第\ref{sec:ch3_cnn_stem}--\ref{sec:ch3_rf_hstu}节描述 CNN stem 与 RF-HSTU 序列骨干；第\ref{sec:ch3_oob_fusion}节给出 OOB cross-attention 与门控残差融合的完整公式；第\ref{sec:ch3_training}--\ref{sec:ch3_protocol}节说明训练目标与 cross-day 实验协议；第\ref{sec:ch3_main}--\ref{sec:ch3_ablation}节报告主结果与消融；第\ref{sec:ch3_loco}--\ref{sec:ch3_crossrx}节讨论 LOCO 部署偏移与 cross-receiver 局限性；第\ref{sec:ch3_summary}节总结并衔接后续章节。
 
-训练与测试使用同一接收机，测试日（Day5）与训练日不同。评价文件级准确率（File-Acc）与 Macro-F1；24 类 chance level 约 4.17\%。
+%==============================================================================
+\section{问题定义与动机}
+\label{sec:ch3_problem}
 
-\section{OOB-guided RF-HSTU 模型}
+\subsection{同接收机跨日期闭集识别}
+\label{sec:ch3_crossday_def}
 
-最终模型 \texttt{F\_cross\_attn\_chirp\_plain} 包含：CNN stem（IQ 局部特征）、RF-HSTU 时序建模、OOB 分支、cross-attention 融合与 chirp-aware 嵌入。图~\ref{fig:ch3_arch} 展示总体架构。
+设训练集与测试集共享同一接收机 $R_0$（manifest 中 \texttt{receiver=0}），但采集日不同。训练日集合为 $\mathcal{D}_{\mathrm{train}}=\{\mathrm{Day1},\mathrm{Day2},\mathrm{Day3}\}$，验证日为 Day4，测试日为 Day5。每个设备 $c\in\{1,\ldots,C\}$ 在每一采集日对应一个原始 IQ 文件，其中 $C=24$。给定测试文件 $\mathcal{F}$，模型需预测其设备标签 $\hat{y}\in\{1,\ldots,C\}$。该设定刻意\textbf{排除}换接收机带来的域偏移，以便单独考察「建模层能否在慢变部署条件下稳定提取设备硬件指纹」\cite{elmaghbub2021lora_wild,cekic2020robust_wireless_fingerprinting,hamdaoui2022deeplearning}。与「随机划分窗口」不同，按日划分保证测试日（Day5）的室温、本振状态与天线环境相对训练日已发生真实漂移，而非同一文件内的 i.i.d.\ 抽样。这是 OSU LoRa 数据集评估时间鲁棒性的标准做法\cite{elmaghbub2021lora_wild,elmaghbub2021dataset_release}。
+
+闭集识别假设测试标签空间与训练集相同。24 类均匀随机猜测的 chance level 约为 $1/24\approx4.17\%$。评价指标采用文件级 Top-1 准确率（File-Acc）与文件级 Macro-F1（File-F1），与第\ref{ch:background}章及 LoRa RFFI 文献惯例一致\cite{shen2022scalable_lora_rffi,jian2020deeplearning_rf_fingerprinting,sankhe2019oracle}。窗口级指标在开发阶段用于调试，但\textbf{最终报告}以文件级为准，因为物联网 RFFI 认证通常以一次采集会话（文件）为最小决策单元\cite{alshawabka2021deeplora,elmaghbub2021lora_wild}。
+
+形式化地，设文件 $\mathcal{F}$ 包含窗口集合 $\{\mathbf{x}^{(k)}\}_{k=1}^{K}$，模型对每个窗口输出 logits $\mathbf{s}_k$，经式\eqref{eq:ch3_mean_logits} 聚合后得到文件级预测 $\hat{y}$。训练阶段最小化式\eqref{eq:ch3_ce} 的窗口级交叉熵；测试阶段仅报告文件级 Acc/F1。该两级协议与 Shen 等\cite{shen2022scalable_lora_rffi} 在 scalable LoRa RFFI 中采用的 voting 策略一致，有助于降低单窗 SNR 波动对结论的影响。
+
+\subsection{研究动机：带内表征的跨日不稳定与 OOB 互补证据}
+\label{sec:ch3_motivation}
+
+LoRa 发射机指纹源于 PA 非线性、I/Q 不平衡、本振偏差与滤波器差异等硬件非理想性\cite{brik2008wireless_device_id,razavi2011rf_microelectronics,ding2019specific_emitter}。在 CSS 解调路径上，这些差异主要体现为带内 IQ 波形的局部时频扰动；与此同时，PA 饱和与非线性互调还会在\textbf{带外}（Out-of-Band, OOB）区间产生可观测的谱泄漏与滚降形态\cite{elmaghbub2020widescan,zhou2021robust_rffi_iotj,hamdaoui2020deep_nn_features}。WideScan 等工作已表明，OOB 失真携带与带内互补的设备判别信息\cite{elmaghbub2020widescan}；Hamdaoui 等\cite{hamdaoui2022deeplearning} 进一步指出，深度 LoRa 指纹对网络部署变化（含采集日与天线环境）高度敏感。然而，如何在有限样本、跨日漂移条件下\textbf{稳定}融合两类证据，仍是开放问题——尤其当训练文件每设备仅覆盖少数采集日时，任何 naive 多模态融合都可能过拟合到某一日的偶然谱形。
+
+现有 CNN-IQ 等基线主要依赖带内时域或谱图特征\cite{shen2021lora_spectrogram_cnn,riyaz2018deep_cnn_radio_id,alshawabka2021deeplora}。在 OSU LoRa 同接收机跨日协议下，这类方法性能波动较大（见第\ref{sec:ch3_main}节），暗示仅依赖带内局部模式难以抵抗温度漂移、本振老化与环境多径缓慢变化\cite{elmaghbub2021lora_wild,hamdaoui2022deeplearning}。另一方面，简单将 OOB 特征与带内特征在通道维拼接（concat）的做法，在小样本 cross-day 设定下易出现\textbf{表征塌缩}（representation collapse），消融实验将在第\ref{sec:ch3_ablation}节定量验证。
+
+基于上述观察，本章提出三条设计原则：（1）保留局部 RF 失真结构，避免过早将整窗 IQ 压缩为单一全局向量；（2）将 LoRa 捕获建模为结构化 RF token 序列，以适配 CSS 的时序组织；（3）以\textbf{选择性}方式注入 OOB 谱证据——通过 cross-attention 与门控残差融合，使每个 patch token 仅吸收与其局部结构相关的 OOB 信息，而非强制拼接\cite{vaswani2017attention,paper1_placeholder}。整体流水线为：CNN-stem 主路径 token 化 $\rightarrow$ 位置/chirp 嵌入 $\rightarrow$ OOB 引导 cross-attention 与门控残差注入 $\rightarrow$ RF-HSTU 序列编码 $\rightarrow$ 文件级分类。
+
+与第\ref{ch:ch4}章、第\ref{ch:ch5}章的协议边界如下：本章\textbf{不}使用目标接收机标签、\textbf{不}施加合成 EM 扰动、\textbf{不}涉及开放集未知设备拒识。三章共享 OSU LoRa 数据集与 24 类设备集合，但各自回答不同的部署问题——本章回答「同一网关跨日期是否仍可识别」，而非「换网关怎么办」或「未知设备如何拒识」。这一划分与 Ahmed 等\cite{ahmed2024lora_rffi_survey} 对 LoRa RFFI 评测协议多样性的综述一致：混淆不同协议下的数值是 RFFI 文献中常见的误区。
+
+%==============================================================================
+\section{输入表示与预处理}
+\label{sec:ch3_input}
+
+\subsection{多视图 RF 窗口表示}
+\label{sec:ch3_multiview}
+
+设单个接收复基带 LoRa 窗口为
+\begin{equation}
+  \mathbf{x} = [x_1, x_2, \ldots, x_L] \in \mathbb{C}^{L},
+  \label{eq:ch3_window}
+\end{equation}
+其中 $L=8192$ 为每个确定性评估窗口的 IQ 采样点数，对应采样率 $f_s=1\,\mathrm{MS/s}$ 下约 $8.192\,\mathrm{ms}$ 的观测时长，与第\ref{ch:background}章及 OSU 数据集主流配置一致\cite{elmaghbub2021dataset_release,hamdaoui2020deep_nn_features}。每个窗口关联设备标签 $y\in\{1,\ldots,C\}$，$C=24$。
+
+除原始 IQ 外，本文构造\textbf{多视图} RF 表示。主路径（in-band）视图包括：（1）实部 $\Re(\mathbf{x})$ 与虚部 $\Im(\mathbf{x})$，保留 chirp 相位演化；（2）对数幅度 FFT 特征，突出频域纹波与谐波结构；（3）幅度--相位特征，联合刻画星座型失真。三类视图经通道维堆叠后输入 CNN stem，使卷积核同时感知时域波形与频域形态\cite{zhou2021robust_rffi_iotj,xie2018coherent_rff_iotj}。OOB 视图由 nominal LoRa 带宽之外的谱 bin 提取，典型关注 200--600\,kHz 等带外区间\cite{elmaghbub2020widescan}，刻画 PA 非线性引起的带外泄漏与滚降。OOB 与带内 IQ 来自同一原始文件同步提取，保证 patch 级对齐（见第\ref{sec:ch3_patch}节）。
+
+多视图设计遵循「互补而非冗余」原则：带内 IQ 对 CSS 解调路径上的 I/Q 不平衡、相位噪声更敏感\cite{xie2018coherent_rff_iotj,chen2021lora_cfo}；OOB 谱对 PA 饱和、滤波器滚降与带外再生更敏感\cite{elmaghbub2020widescan,ding2019specific_emitter}。在 cross-day 场景下，两类证据对温度漂移的响应模式不同——带内相位特征可能随本振漂移而旋转，带外功率轮廓则更多反映相对谱形——因此需要融合机制而非单路径决策。
+
+\subsection{Patch 划分与 OOB 归一化}
+\label{sec:ch3_patch}
+
+为在保留局部时频结构的同时控制序列长度，每个窗口被划分为 $P$ 个\textbf{非重叠} patch：
+\begin{equation}
+  P = \frac{L}{M},
+  \label{eq:ch3_patch_num}
+\end{equation}
+其中 patch 大小 $M=256$。当 $L=8192$ 时，$P=32$。patch 级表示使模型能在较短序列上高效推理，同时保留 chirp 窗口内的局部失真模式\cite{shen2021lora_jsac,shen2022scalable_lora_rffi}。
+
+\textbf{OOB 归一化策略随实验协议而变}，这一点对正确解读各节结果至关重要。Cross-day 主实验与消融（第\ref{sec:ch3_main}--\ref{sec:ch3_ablation}节）对 OOB 特征采用\textbf{逐窗口 z-score 归一化}，即对每个窗口的 OOB 特征向量减均值、除标准差，以减轻不同文件间能量尺度差异，使模型更关注\textbf{谱形}而非绝对功率。部署偏移 LOCO 扩展（第\ref{sec:ch3_loco}节）与跨接收机 stress test（第\ref{sec:ch3_crossrx}节）则采用\textbf{ratio 型 OOB 归一化}，将 OOB bin 功率相对于带内参考功率做比值，以降低接收机增益与能量尺度失配的影响\cite{elmaghbub2020widescan,zhou2021robust_rffi_iotj}。Cross-day 实验评估的是固定接收机下的时间/信道漂移；cross-receiver 实验则刻意暴露接收前端校准差异——二者不可混用结论\cite{alshawabka2020exposing_fingerprint,shen2024receiveragnostic,ma2025receiver_independent_rffi}。若在同一接收机 cross-day 主实验中误用 ratio 归一化，可能掩盖跨日能量漂移中有用的设备信息；反之，在 cross-receiver 下仍用 z-score 则可能使 OOB 特征 dominated by 接收机增益差而非设备谱形差。
+
+%==============================================================================
+\section{CNN Stem}
+\label{sec:ch3_cnn_stem}
+
+\subsection{局部 RF 特征提取}
+\label{sec:ch3_stem_detail}
+
+主路径采用轻量级一维 CNN stem，从多视图 in-band patch 中提取局部 RF 损伤特征。该设计受 CNN 类 RFFI 基线启发——卷积结构擅长捕获 IQ 或谱图样表示中的局部失真\cite{jian2020deeplearning_rf_fingerprinting,shen2021lora_spectrogram_cnn,sankhe2019oracle}。对第 $p$ 个 RF patch，CNN stem 输出 $D$ 维 token：
+\begin{equation}
+  \mathbf{t}^{\mathrm{main}}_p = f_{\mathrm{stem}}(\mathbf{x}_p),
+  \quad p=1,\ldots,P,
+  \label{eq:ch3_stem_token}
+\end{equation}
+其中 $\mathbf{x}_p$ 表示第 $p$ 个 patch 的多视图主路径输入，$f_{\mathrm{stem}}(\cdot)$ 为 CNN-stem 编码器。堆叠全部 patch token 得
+\begin{equation}
+  \mathbf{T}_{\mathrm{main}}
+  =
+  [\mathbf{t}^{\mathrm{main}}_1,\ldots,\mathbf{t}^{\mathrm{main}}_P]
+  \in \mathbb{R}^{P \times D}.
+  \label{eq:ch3_main_tokens}
+\end{equation}
+
+\subsection{与纯 CNN 分类器的区别}
+\label{sec:ch3_stem_vs_cnn}
+
+CNN stem 在本架构中承担\textbf{token 化}角色，而非直接输出类别 logits。具体而言，stem 由若干一维卷积层与下采样操作组成：卷积核在 patch 局部时间轴上滑动，同时处理 IQ 实虚部、对数谱与幅相等多通道输入，逐步扩大感受野并压缩时间分辨率，最终每个 patch 映射为 $D$ 维嵌入向量。该设计与谱图 CNN 类 LoRa RFFI 方法\cite{shen2021lora_spectrogram_cnn,alshawabka2021deeplora}一脉相承，但输出形式从「整窗特征图」改为「patch token 序列」，为后续 cross-attention 预留接口。
+
+与纯 CNN 分类器相比有两点关键差异：（1）不在 stem 输出后立即将整窗 collapse 为全局向量，而是保留 $P$ 个 patch token 的序列结构，使不同时间位置的局部失真（如 chirp 上升沿、平台区、过渡段）得以分别编码；（2）token 级特征可在后续阶段与 OOB 证据对齐融合，并交由序列编码器聚合跨 patch 上下文。本文 CNN-IQ 基线则采用「stem + 全局池化 + 线性头」的经典分类范式，参数量更大但在 cross-day 下稳定性较差（第\ref{sec:ch3_main}节），从反面说明「局部 token 化 + 序列建模 + OOB 融合」的必要性。从物理机理看，PA 非线性与 I/Q 不平衡往往在特定 chirp 相位区间表现更显著\cite{razavi2011rf_microelectronics,schreier2008iq_imbalance}；patch 级 token 化有助于模型在这些局部区间捕获设备特异性，而非被整窗平均所稀释。
+
+%==============================================================================
+\section{RF-HSTU}
+\label{sec:ch3_rf_hstu}
+
+\subsection{序列编码器概述}
+\label{sec:ch3_hstu_overview}
+
+融合后的 token 序列输入 RF-HSTU（RF Hierarchical State Space Token Unit）编码器：
+\begin{equation}
+  \mathbf{H}
+  =
+  f_{\mathrm{RF\text{-}HSTU}}
+  \left(
+  \mathbf{T}_{\mathrm{fuse}}
+  \right)
+  \in \mathbb{R}^{P \times D}.
+  \label{eq:ch3_hstu}
+\end{equation}
+本文所称 RF-HSTU 指面向 patch 级 LoRa RFFI 实现的轻量级 RF 序列编码单元，而非标准 Transformer 块的直接复用\cite{paper1_placeholder}。
+
+\subsection{结构特点与设计定位}
+\label{sec:ch3_hstu_detail}
+
+与采用 softmax 自注意力的标准 Transformer 块不同，RF-HSTU 块使用基于 sigmoid 的 token mixing 与 pointwise gating，在短 RF patch 序列（$P=32$）上提供计算高效的序列建模能力。具体地，每个 RF-HSTU 块可理解为三个功能阶段的堆叠：（1）\textbf{Token mixing}：在 patch 维度上对 token 进行轻量混合，使某一 patch 的局部失真信息能够传播至相邻 patch，从而捕获 chirp 符号边界附近的连贯模式；（2）\textbf{归一化}：稳定中间激活分布，减轻跨日能量漂移对梯度的影响；（3）\textbf{Pointwise gating}：对通道维施加逐点门控，抑制与设备身份弱相关的冗余分量。多块堆叠后，模型在分类前完成整窗局部损伤证据的层次化聚合。相比纯 CNN 分类器，序列编码器显式建模 patch 间依赖，更适合 LoRa CSS 在窗口尺度上的结构化 chirp 组织\cite{shen2022scalable_lora_rffi,alshawabka2021deeplora}。
+
+从复杂度角度，$P=32$ 的短序列使 RF-HSTU 无需大规模 self-attention 即可覆盖全窗上下文；这对边缘侧推理友好——在特定实现下，混合架构的部分分支参数量可低于完整 CNN-IQ 基线（完整系统部署仍超出本章范围）。RF-HSTU 的设计哲学是：在 LoRa RFFI 场景下，用\textbf{轻量}序列单元替代重型 Transformer，将计算预算留给更具物理意义的 OOB cross-attention 融合模块。与 Vaswani 等\cite{vaswani2017attention} 提出的标准 Transformer 相比，RF-HSTU 以 sigmoid 混合替代 softmax 注意力，计算复杂度随序列长度线性增长，更适合 patch 数 $P\ll 100$ 的 RF 窗口场景。
+
+需要\textbf{克制}表述的是：RF-HSTU 序列编码器本身并不足以解决全部部署偏移。消融实验表明，去除 OOB cross-attention 的 RF-HSTU 诊断基线 File-Acc 为 $66.7\pm3.4\%$（第\ref{sec:ch3_ablation}节），低于完整模型。RF-HSTU 的核心定位是：为 OOB 证据的 cross-attention 注入提供序列建模骨干，而非单独承担跨日鲁棒性的全部来源。后续第\ref{ch:ch5}章 EM 评估将在同一 Ours 模型上检验复杂扰动下的失效模式，届时 RF-HSTU 与 OOB 融合的边界将进一步明晰。
+
+%==============================================================================
+\section{OOB Cross-Attention 融合}
+\label{sec:ch3_oob_fusion}
+
+\subsection{OOB Token 化与 Concat 基线}
+\label{sec:ch3_oob_token}
+
+OOB 分支将 OOB 谱 patch 编码为辅助 token 序列：
+\begin{equation}
+  \mathbf{T}_{\mathrm{oob}}
+  =
+  [\mathbf{t}^{\mathrm{oob}}_1,\ldots,\mathbf{t}^{\mathrm{oob}}_P]
+  \in \mathbb{R}^{P \times D},
+  \label{eq:ch3_oob_tokens}
+\end{equation}
+与主路径 token 在 patch 索引 $p$ 上\textbf{一一对齐}。OOB 编码器采用与主路径维度匹配的轻量 MLP 或 1D 卷积结构，输入为每个 patch 对应的 OOB 谱 bin 向量。这使模型能在每个局部 RF patch 处比较 in-band 结构与对应 OOB 失真证据，而非简单附加全局 OOB 统计量\cite{elmaghbub2020widescan,hamdaoui2020deep_nn_features}。WideScan 原始工作使用全局 OOB 特征做设备分类\cite{elmaghbub2020widescan}；本文将其扩展为 patch 级 token，以便与 cross-attention 框架兼容。
+
+一种直接融合基线可写为通道维拼接
+\begin{equation}
+  \mathbf{T}_{\mathrm{concat}}
+  =
+  [\mathbf{T}_{\mathrm{main}};\mathbf{T}_{\mathrm{oob}}],
+  \label{eq:ch3_concat}
+\end{equation}
+再经投影回到模型维度。然而受控消融（第\ref{sec:ch3_ablation}节）表明，该 naive 融合在 cross-day 小样本设定下\textbf{极不稳定}，File-Acc 可 collapse 至 9--18\% 区间。因此，完整模型采用 OOB 引导 cross-attention 与门控残差注入。
+
+\subsection{Chirp-Aware 位置嵌入}
+\label{sec:ch3_chirp_embed}
+
+LoRa 采用 CSS 调制，patch 在 chirp 结构中的相对位置可提供有用归纳偏置\cite{shen2021lora_jsac,huang2021lora_phy}。在 OOB 融合之前，向主路径 token 叠加 patch 位置与 chirp-aware 嵌入：
+\begin{equation}
+  \widetilde{\mathbf{T}}_{\mathrm{main}}[p]
+  =
+  \mathbf{T}_{\mathrm{main}}[p]
+  +
+  \mathbf{e}_{\mathrm{pos}}(p)
+  +
+  \mathbf{e}_{\mathrm{chirp}}(c_p)
+  +
+  \mathbf{e}_{\mathrm{in}}(r_p),
+  \label{eq:ch3_chirp_embed}
+\end{equation}
+其中 $c_p$ 为 patch $p$ 的估计 chirp 组索引，$r_p$ 为其 chirp 内相对位置，$\mathbf{e}_{\mathrm{pos}}$、$\mathbf{e}_{\mathrm{chirp}}$、$\mathbf{e}_{\mathrm{in}}$ 为可学习查表嵌入。该模块应理解为\textbf{辅助 LoRa 结构先验}：消融显示，在 cross-attention 已启用时，移除 chirp 嵌入并不降低 cross-day 均值准确率；而向 concat 基线添加 chirp 嵌入亦无法恢复稳定性。因此，cross-attention 是主要机制，chirp 嵌入作为兼容的结构先验保留。
+
+\subsection{Cross-Attention 与门控残差注入}
+\label{sec:ch3_cross_attn}
+
+所提模型的核心模块为 OOB 引导 cross-attention 与门控残差注入。增强后的主路径 token 作为 Query（Q），OOB token 同时作为 Key（K）与 Value（V）。设 $\mathrm{MHA}(\cdot)$ 表示多头 cross-attention，则
+\begin{equation}
+  \mathbf{A}_{\mathrm{oob}}
+  =
+  \mathrm{MHA}
+  \left(
+  \widetilde{\mathbf{T}}_{\mathrm{main}},
+  \mathbf{T}_{\mathrm{oob}},
+  \mathbf{T}_{\mathrm{oob}}
+  \right).
+  \label{eq:ch3_cross_attn}
+\end{equation}
+式\eqref{eq:ch3_cross_attn}中，Query 来自 in-band 主路径，Key/Value 均来自 OOB 分支，使每个 RF token 能够\textbf{查询}与其 patch 对齐的 OOB 谱证据，而非被动接受拼接向量\cite{vaswani2017attention}。
+
+为抑制无关或噪声 OOB 响应，引入 sigmoid 门控，逐 token、逐维度调节 OOB 注入强度：
+\begin{equation}
+  \mathbf{G}
+  =
+  \sigma
+  \left(
+  [\widetilde{\mathbf{T}}_{\mathrm{main}};\mathbf{A}_{\mathrm{oob}}]\mathbf{W}_{g}
+  +\mathbf{b}_{g}
+  \right),
+  \label{eq:ch3_gate}
+\end{equation}
+其中 $\sigma(\cdot)$ 为逐元素 sigmoid，$[\cdot;\cdot]$ 表示特征维拼接，$\mathbf{W}_{g}$ 与 $\mathbf{b}_{g}$ 为可学习参数。融合 token 序列为
+\begin{equation}
+  \mathbf{T}_{\mathrm{fuse}}
+  =
+  \mathrm{LN}
+  \left(
+  \widetilde{\mathbf{T}}_{\mathrm{main}}
+  +
+  \mathbf{G}\odot \mathbf{A}_{\mathrm{oob}}\mathbf{W}_{O}
+  \right),
+  \label{eq:ch3_fuse}
+\end{equation}
+其中 $\mathbf{W}_{O}$ 为输出投影，$\odot$ 为 Hadamard 积，$\mathrm{LN}(\cdot)$ 为层归一化。
+
+式\eqref{eq:ch3_cross_attn}--\eqref{eq:ch3_fuse} 的物理含义是：每个 RF patch token 选择性关注最相关的 OOB 失真，门控 $\mathbf{G}$ 在 token 粒度上抑制噪声 OOB 响应。与 early concatenation 相比，cross-attention 避免强迫分类器将 OOB 与主路径特征解释为单一未分化向量；与固定全局门控相比，它产生 patch 依赖的 in-band/OOB 对齐。该融合设计借鉴通用注意力机制\cite{vaswani2017attention}，但 Query/Key/Value 的语义分工针对 LoRa RFFI 做了专门化——Q 来自 in-band 主路径（「我想知道这一 patch 的 chirp/IQ 结构是什么」），K/V 来自 OOB（「这一 patch 对应位置的带外谱形如何」）——从而实现\textbf{对齐后融合}而非\textbf{对齐前堆叠}\cite{elmaghbub2020widescan,paper1_placeholder}。
+
+从信息论直觉看，OOB 对设备 $y$ 的互信息 $I(\mathbf{T}_{\mathrm{oob}}; y)$ 与带内 $\mathbf{T}_{\mathrm{main}}$ 相关但非冗余\cite{elmaghbub2020widescan,zhou2021robust_rffi_iotj}。Cross-attention 允许模型学习「在何种 patch 上 OOB 证据更可信」的条件依赖关系，而 concat 则假设所有 patch 上 OOB 与带内以固定方式耦合——该假设在 cross-day 漂移下不成立。门控 $\mathbf{G}$ 进一步提供逐维调节，相当于对每个 token 的 OOB 注入做 soft feature selection，这在带外 SNR 较低或存在邻道干扰时尤为重要\cite{feng2018nbi,liu2020nbi_lora}。
+
+图~\ref{fig:ch3_arch} 给出完整架构示意。最终模型记为 \texttt{F\_cross\_attn\_chirp\_plain}（下文称 \textbf{Ours}）。
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.95\linewidth]{fig1_model_architecture.pdf}
-  \caption{OOB-guided RF-HSTU 总体架构}
+  \includegraphics[width=0.85\linewidth]{fig1_model_architecture.pdf}
+  \caption{OOB-guided cross-attentive RF-HSTU 总体架构。模型将多视图 RF 观测转换为 patch 级主路径与 OOB token，经 cross-attention 与门控残差融合后，由 RF-HSTU 编码并输出文件级分类结果。}
   \label{fig:ch3_arch}
 \end{figure}
 
-\textbf{Cross-attention 融合}：in-band token 为 Query，OOB token 为 Key/Value，避免 concat 导致的表征塌缩。测试采用 file-level mean-logits voting。
+%==============================================================================
+\section{训练目标与实现}
+\label{sec:ch3_training}
 
-\section{训练与评估协议}
+\subsection{窗口级分类损失}
+\label{sec:ch3_loss}
 
-Manifest：\texttt{cross\_day\_day1to5\_source\_only.csv}；OOB zscore 归一化；batch 128，lr $3\times10^{-3}$，80 epochs，5 seeds。
+RF-HSTU 编码后的 token 序列经均值池化得到窗口级嵌入：
+\begin{equation}
+  \mathbf{z}
+  =
+  \frac{1}{P}
+  \sum_{p=1}^{P}
+  \mathbf{H}[p].
+  \label{eq:ch3_pool}
+\end{equation}
+线性分类头输出 $C$ 维 logits：
+\begin{equation}
+  \mathbf{s}
+  =
+  \mathbf{W}_{c}\mathbf{z} + \mathbf{b}_{c},
+  \quad
+  \mathbf{s}\in\mathbb{R}^{C}.
+  \label{eq:ch3_logits}
+\end{equation}
+训练采用 mini-batch 交叉熵损失：
+\begin{equation}
+  \mathcal{L}
+  =
+  -\frac{1}{N}
+  \sum_{i=1}^{N}
+  \log
+  \frac{\exp(s_{i,y_i})}
+  {\sum_{c=1}^{C}\exp(s_{i,c})},
+  \label{eq:ch3_ce}
+\end{equation}
+其中 $N$ 为 mini-batch 内窗口数，$y_i$ 为窗口 $i$ 的设备标签。
 
-\section{跨日期主结果}
+\subsection{文件级 Mean-Logits Voting}
+\label{sec:ch3_voting}
 
-表~\ref{tab:ch3_main} 与图~\ref{fig:ch3_seeds} 汇总主结果。Ours 达 $75.0\pm5.3\%$，较 CNN-IQ $54.2\pm14.2\%$ 提升约 \textbf{20.8 pp}；bootstrap 95\% CI 约为 $[+9.2,+32.5]$ pp。
+LoRa RFFI 认证通常在\textbf{采集文件}而非单个随机窗口上执行\cite{shen2022scalable_lora_rffi,alshawabka2021deeplora,elmaghbub2021lora_wild}。评估阶段，对含 $K$ 个确定性评估窗口的测试文件，平均各窗口 logits：
+\begin{equation}
+  \bar{\mathbf{s}}
+  =
+  \frac{1}{K}
+  \sum_{k=1}^{K}
+  \mathbf{s}_{k},
+  \label{eq:ch3_mean_logits}
+\end{equation}
+并预测
+\begin{equation}
+  \hat{y}
+  =
+  \arg\max_{c}
+  \bar{s}_{c}.
+  \label{eq:ch3_pred}
+\end{equation}
+该 mean-logits voting 协议降低窗口级随机性，与 cross-day 主实验的文件级评价一致（第\ref{sec:ch3_protocol}节）。OSU 数据集中每个原始文件典型含约 2441 个非重叠窗口\cite{elmaghbub2021dataset_release,hamdaoui2020deep_nn_features}；训练阶段可使用全部窗口以充分学习类内变化，测试阶段对同一文件内全部评估窗口执行式\eqref{eq:ch3_mean_logits}--\eqref{eq:ch3_pred} 的投票，避免单窗抽样带来的方差。
+
+\subsection{实现细节与可复现性}
+\label{sec:ch3_impl}
+
+实现基于 PyTorch。优化器采用 Adam，初始学习率 $3\times10^{-3}$，batch size 128，训练 80 epochs；未额外使用对比学习或域对抗损失，以保持 cross-day 主实验的协议简洁性\cite{ma2025contrastive_lora_rffi,khosla2020supcon}。所有超参在验证集（Day4）上选取，测试集（Day5）仅用于最终报告。5 个随机种子覆盖权重初始化与数据 shuffle 差异，报告 mean$\pm$std 以反映小样本 cross-day 下的稳定性——这一点对 RFFI 尤为重要，因为跨日漂移与有限文件数会放大 seed 间方差\cite{jian2020deeplearning_rf_fingerprinting,cekic2020robust_wireless_fingerprinting}。
+
+数据加载通过 manifest CSV 索引文件路径与 day/receiver 标签；OOB 特征与 IQ 窗口在 DataLoader 阶段对齐至同一 patch 索引。训练过程中不对测试日（Day5）做任何自适应更新，以保证 strict cross-day 评估的有效性。代码与 manifest 路径见 thesis 仓库说明，与 Paper~1 实验分支 \texttt{thesis-em-openset} 对齐\cite{paper1_placeholder}。
+
+%==============================================================================
+\section{Cross-Day 实验设置}
+\label{sec:ch3_protocol}
+
+\subsection{数据划分与 Manifest}
+\label{sec:ch3_manifest}
+
+Cross-day 主实验使用 manifest \texttt{cross\_day\_day1to5\_source\_only.csv}，对应室内单接收机 RX0、连续 5 个采集日（Day1--Day5），每设备每 day 1 个文件，合计 120 个文件\cite{elmaghbub2021dataset_release,elmaghbub2021lora_wild}。划分如下：训练 Day1--3，验证 Day4，测试 Day5。该 protocol 与第\ref{ch:background}章表~\ref{tab:ch2_dataset} 一致，且\textbf{不涉及}第\ref{ch:ch4}章 cross-receiver 校准或第\ref{ch:ch5}章 EM/open-set 协议。训练集共 72 文件（24 设备 $\times$ 3 日），验证集 24 文件，测试集 24 文件；每文件含数千窗口，训练时随机采样窗口、测试时全窗投票。该规模与 OSU 全数据集相比属\textbf{受控子集}，但足以在 5 seeds 下观察 cross-day 漂移对模型稳定性的影响\cite{elmaghbub2021lora_wild,cekic2020robust_wireless_fingerprinting}。
+
+\subsection{对比基线与随机种子}
+\label{sec:ch3_baselines}
+
+对比基线包括：（1）\textbf{CNN-IQ}：带内 IQ 卷积分分类器，代表经典 CNN RFFI 路线\cite{shen2021lora_spectrogram_cnn,jian2020deeplearning_rf_fingerprinting,riyaz2018deep_cnn_radio_id}；（2）\textbf{RF-HSTU（无 OOB）}：保留 RF-HSTU 序列骨干但移除 OOB 分支与 cross-attention，用于隔离 OOB 贡献。主实验 OOB 特征采用 z-score 归一化。每个配置重复 \textbf{5 个随机种子}（seeds），报告 mean$\pm$std，并在第\ref{sec:ch3_main}节对 Ours 与 CNN-IQ 做 bootstrap 置信区间分析。
+
+表~\ref{tab:ch3_protocol} 汇总关键超参与协议要素，便于与第\ref{ch:ch4}章（cross-receiver、block-disjoint）及第\ref{ch:ch5}章（EM 扰动、open-set）对照。
+
+\begin{table}[htbp]
+  \centering
+  \caption{Cross-day 主实验协议摘要}
+  \label{tab:ch3_protocol}
+  \begin{tabular}{ll}
+    \toprule
+    项目 & 设定 \\
+    \midrule
+    Manifest & \texttt{cross\_day\_day1to5\_source\_only.csv} \\
+    Train / Val / Test & Day1--3 / Day4 / Day5 \\
+    接收机 & RX0（室内单链路） \\
+    设备数 $C$ & 24 \\
+    窗口长度 $L$ & 8192 IQ 点 \\
+    Patch 数 $P$ / 大小 $M$ & 32 / 256 \\
+    OOB 归一化 & z-score（逐窗口） \\
+    Batch size / LR / Epochs & 128 / $3\times10^{-3}$ / 80 \\
+    Seeds & 5 \\
+    评估 & File-Acc, File-F1, mean-logits voting \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+%==============================================================================
+\section{主实验结果与分析}
+\label{sec:ch3_main}
+
+表~\ref{tab:ch3_main} 汇总 cross-day 主结果；图~\ref{fig:ch3_seeds} 展示各 seed 文件级准确率柱状对比。
 
 \input{tables/ch3_table_main}
 
 \begin{figure}[htbp]
   \centering
   \includegraphics[width=0.85\linewidth]{fig2_cross_day_seed_bars.pdf}
-  \caption{跨日期各 seed 文件级准确率}
+  \caption{Cross-day 主实验各随机种子文件级识别准确率对比。Ours 在 5 个 seed 上表现为 4 胜 / 1 平 / 0 负，整体稳定性优于 CNN-IQ。}
   \label{fig:ch3_seeds}
 \end{figure}
 
-\section{消融实验}
+\textbf{Ours} 达到 $75.0\pm5.3\%$ File-Acc 与 $67.9\pm6.8\%$ File-F1，较 CNN-IQ 的 $54.2\pm14.2\%$ / $45.6\pm14.8\%$ 平均提升 \textbf{20.8 个百分点（pp）}。Bootstrap 95\% 置信区间约为 $[+9.2,+32.5]$ pp，表明提升在统计意义上显著。5 个 seed 的 per-seed File-Acc 分别为 83.3\%、70.8\%、70.8\%、79.2\%、70.8\%，相对 CNN-IQ 为 4 win / 1 tie / 0 loss。
 
-图~\ref{fig:ch3_ablation}：cross-attention 稳定约 75\%；concat fusion collapse 至 9--18\%；chirp 对 cross-attn 均值影响有限。无 OOB 的 RF-HSTU 为 $66.7\pm3.4\%$。
+从 File-F1 角度看，Ours 的 $67.9\pm6.8\%$ 同样显著高于 CNN-IQ（$45.6\pm14.8\%$），说明提升并非仅来自少数「易分」设备类别的准确率堆叠，而是在宏平均意义下具有更均衡的类间识别能力。Macro-F1 对类间样本不均衡更敏感\cite{jian2020deeplearning_rf_fingerprinting}；在 24 类、每类仅 5 个文件（跨 5 日）的小规模 cross-day 子集上，F1 与 Acc 的一致性增强了结论可信度。
+
+\textbf{RF-HSTU（无 OOB）} 为 $66.7\pm3.4\%$ / $59.1\pm4.5\%$，优于 CNN-IQ 但低于 Ours，说明序列建模与 OOB 融合均有独立贡献。CNN-IQ 的标准差（14.2\%）显著大于 Ours（5.3\%），反映纯带内 CNN 在跨日漂移下对初始化与数据划分的敏感性\cite{hamdaoui2022deeplearning,cekic2020robust_wireless_fingerprinting}。图~\ref{fig:ch3_seeds} 直观显示：CNN-IQ 在部分 seed 上可出现接近 chance 的极端低值，而 Ours 的 seed 间波动明显收窄——这对实际部署中「模型重启后性能是否可预期」具有工程意义。
+
+进一步对比 RF-HSTU（无 OOB）与 Ours：前者标准差为 3.4\%，略低于 Ours 的 5.3\%，但均值低 8.3 pp。这表明 OOB cross-attention 在换取更高均值准确率的同时，引入了额外可训练参数与融合路径，对 seed 方差有轻微放大；然而 seed 间最差值仍稳定在 70.8\% 以上，整体仍优于 CNN-IQ 的宽方差分布。Elmaghbub 等\cite{elmaghbub2021lora_wild} 曾指出 LoRa 指纹对部署变化高度敏感；本章结果表明，在\textbf{同接收机}前提下，通过 OOB 引导融合与序列建模可部分缓解跨日敏感性，但尚不能外推至换接收机场景（第\ref{sec:ch3_crossrx}节）。
+
+需要\textbf{克制}表述：75.0\% 的绝对精度在 24 类、120 文件规模的 cross-day 子集上已显著高于 chance level，但仍受数据集规模、类数与采集条件限制，尚不能等同于「任意野外部署下的万能识别器」。本章 claim 严格限定在 same-receiver cross-day 闭集识别。与 Ma 等\cite{ma2025contrastive_lora_rffi} 的对比学习 RFFI 或 Shen 等\cite{shen2022scalable_lora_rffi} 的大规模信道鲁棒训练不同，本章未引入额外 unlabeled 数据或合成信道扩增，意在以\textbf{最小协议变更}隔离 OOB cross-attention 的增益——这有利于与 CNN-IQ、无 OOB RF-HSTU 做公平对照，但也意味着绝对精度上限仍受 OSU 子集规模约束。
+
+%==============================================================================
+\section{消融实验}
+\label{sec:ch3_ablation}
+
+\subsection{Fusion 方式与 Chirp 嵌入}
+\label{sec:ch3_ablation_fusion}
+
+图~\ref{fig:ch3_ablation} 与表~\ref{tab:ch3_ablation} 报告 fusion 与 chirp 消融。核心结论如下。
+
+\begin{table}[htbp]
+  \centering
+  \caption{Fusion 与 Chirp 消融（Day5 test，mean$\pm$std，\%）}
+  \label{tab:ch3_ablation}
+  \begin{tabular}{lcc}
+    \toprule
+    Fusion & Chirp & File-Acc \\
+    \midrule
+    concat & $\times$ & $18.3\pm18.6$ \\
+    concat & $\checkmark$ & $9.7\pm2.0$ \\
+    cross-attn & $\times$ & $75.0\pm3.4$ \\
+    cross-attn & $\checkmark$ & $\mathbf{75.0\pm5.3}$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 \begin{figure}[htbp]
   \centering
   \includegraphics[width=0.85\linewidth]{fig3_fusion_chirp_ablation.pdf}
-  \caption{Fusion 与 Chirp 消融}
+  \caption{Fusion 与 Chirp 消融结果。Cross-attention 稳定在约 75\%；concat fusion 在 cross-day 下严重 collapse 至 9--18\%；chirp 嵌入对 cross-attn 均值影响有限。}
   \label{fig:ch3_ablation}
 \end{figure}
 
-\section{部署偏移与跨接收机 stress}
+\textbf{Concat collapse：}无论是否启用 chirp，concat fusion 的 File-Acc 均 collapse 至 9--18\%（concat 无 chirp：$18.3\pm18.6\%$；concat 有 chirp：$9.7\pm2.0\%$）。标准差高达 18.6\% 说明 concat 路径不仅均值失败，且对 seed 极度敏感——某些 seed 下模型几乎退化为随机猜测。这一现象可从优化角度理解：concat 将 $2D$ 维拼接特征投影回 $D$ 维，迫使网络在有限 cross-day 样本上同时学习 in-band/OOB 对齐与分类边界；当 OOB 与带内尺度、语义不匹配时，梯度易被某一侧主导，导致表征塌缩\cite{ben2010domain_adaptation}。
 
-图~\ref{fig:ch3_distance} 为距离 LOCO 扩展；图~\ref{fig:ch3_crossrx} 为 strict cross-receiver stress：RX1$\rightarrow$RX2 时 Ours $18.1\pm3.9\%$ vs CNN $4.2\%$，仍远低于 cross-day，且 RX2$\rightarrow$RX1 方向不对称——\textbf{不能声称 receiver-invariant}。
+\textbf{Cross-attention 为稳定增益来源：}cross-attn 无 chirp 已达 $75.0\pm3.4\%$，与完整 Ours（$75.0\pm5.3\%$）均值相同，说明\textbf{约 75\%} 的 cross-day 性能来自 OOB cross-attention 而非 chirp 嵌入。Cross-attn 的标准差（3.4\%）亦低于 concat 路径一个数量级。Chirp 对 cross-attn 均值几乎无影响，但保留作为 LoRa 结构兼容先验——在后续 EM 扰动章节（第\ref{ch:ch5}章）中，chirp 结构先验可能对特定失效模式仍有辅助作用，本章不做过度外推。
+
+\subsection{无 OOB 对照}
+\label{sec:ch3_ablation_no_oob}
+
+RF-HSTU（无 OOB）为 $66.7\pm3.4\%$，低于 Ours 的 75.0\%，差值约 8.3 pp，确认 OOB 分支在 cross-attention 框架下的明确贡献。结合 concat 失败与 cross-attn 成功，可推断：OOB 的价值不仅在于「增加一条输入通道」，更在于\textbf{如何融合}——选择性 cross-attention 显著优于 naive concat。
+
+从误差类型角度，concat collapse 时混淆矩阵往往呈现「多类塌缩到少数主导类」或接近均匀猜测两种模式，前者对应模型学偏、后者对应优化失败。Cross-attn 配置下，主要混淆发生在射频特征相近的设备对之间，符合 RFFI 物理直觉\cite{ding2019specific_emitter,hu2020rfid}。无 OOB 时，RF-HSTU 仍显著优于 CNN-IQ，说明序列骨干本身提供了 cross-day 鲁棒性；加入 OOB cross-attention 后进一步提升至 75\% 量级，形成「序列建模 + OOB 融合」的叠加增益而非替代关系。
+
+%==============================================================================
+\section{部署偏移 LOCO 扩展}
+\label{sec:ch3_loco}
+
+主实验固定 indoor RX0 cross-day 协议；为考察模型对部分部署因子的泛化，本节报告留一（Leave-One-Condition-Out, LOCO）扩展实验。按配置（SF7/8/11）、采集位置或传播距离 held-out 某一条件，在其余条件上训练、held-out 条件上测试。该扩展采用 \textbf{ratio 型 OOB 归一化}（与主实验 z-score 不同），旨在减轻不同部署条件下接收增益差异\cite{elmaghbub2021lora_wild,hamdaoui2022deeplearning}。LOCO 设计与 Elmaghbub 等\cite{elmaghbub2021lora_wild} 对部署敏感性的系统分析相呼应：RFFI 模型不仅要在「见过」的采集日泛化，还应对配置、位置、距离等因子具备一定鲁棒性——但本文将其定位为\textbf{补充}实验，因 held-out 条件与 cross-day 主协议在样本量与归一化策略上均存在差异。
+
+图~\ref{fig:ch3_distance} 给出距离维度 LOCO 结果示意。总体观察：（1）多数配置/位置/距离 fold 下 Ours 优于 CNN-IQ；（2）个别室外 fold 上 CNN 略优，提示泛化并非一致单向，可能与特定距离下的多径结构有利于 CNN 局部特征有关\cite{cekic2020robust_wireless_fingerprinting}；（3）距离 10--20\,m 时 Ours 为 20.8--37.5\%，CNN 多为 4.2--8.3\%，Ours 在远距 fold 上优势更明显——远距通常伴随更低 SNR 与更强多径，带内 IQ 局部模式更易被信道扰动淹没，而 OOB 相对谱形可能保留更多设备级信息\cite{elmaghbub2020widescan}；但\textbf{绝对精度}仍显著低于 cross-day 主实验的 75.0\%，且随 held-out 条件波动较大。
+
+LOCO 实验说明：OOB-guided RF-HSTU 对部分部署因子具备一定泛化能力，但不宜将 cross-day 75.0\% 外推为任意配置/距离下的可用精度。工程部署时，若采集距离或 SF 配置与训练集差异较大，应预期性能显著低于 cross-day 主结果，必要时需收集目标条件下的少量样本做微调或校准（第\ref{ch:ch4}章思路在 cross-receiver 场景下更为关键）。该扩展定位为\textbf{补充分析}，主结论仍以第\ref{sec:ch3_main}节 cross-day 协议为准。
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.75\linewidth]{fig4_distance_shift.pdf}
-  \caption{部署距离偏移（LOCO）}
+  \includegraphics[width=0.85\linewidth]{fig4_distance_shift.pdf}
+  \caption{部署距离偏移 LOCO 扩展实验（ratio OOB 归一化）。Ours 在多数距离 fold 上优于 CNN-IQ，但绝对精度随 held-out 距离显著波动，属于附录级扩展而非主 claim。}
   \label{fig:ch3_distance}
 \end{figure}
 
+LOCO 实验说明：OOB-guided RF-HSTU 对部分部署因子具备一定泛化能力，但不宜将 cross-day 75.0\% 外推为任意配置/距离下的可用精度。该扩展定位为\textbf{补充分析}，主结论仍以第\ref{sec:ch3_main}节 cross-day 协议为准。
+
+%==============================================================================
+\section{Cross-Receiver Stress Test 与局限性}
+\label{sec:ch3_crossrx}
+
+\subsection{Strict Source-Only 跨接收机协议}
+\label{sec:ch3_crossrx_protocol}
+
+尽管本章聚焦 same-receiver cross-day，为诚实界定方法边界并引出第\ref{ch:ch4}章，本节在 \textbf{strict cross-receiver source-only} 协议下进行 stress test：源接收机训练、目标接收机测试，验证集为源 RX，测试集为目标 RX；3 seeds；OOB 采用 ratio 归一化。Manifest 使用 \texttt{rx1\_to\_rx2\_source\_only.csv} 等跨接收机划分，每方向 72 文件、24 类，与 cross-day 的 120 文件协议不同\cite{elmaghbub2021dataset_release,yang2024cross_receiver_da}。该设定与 cross-day 主实验\textbf{完全不同}——换接收机会引入前端频率响应、增益与滤波器差异，使设备指纹与接收机响应纠缠\cite{alshawabka2020exposing_fingerprint,shen2024receiveragnostic,yang2024cross_receiver_da,ma2025cross_receiver_disentangle}。Stress test 不给任何目标域标签，也不做 TTA 或 CORAL 等无监督对齐\cite{wang2021tent,sun2016deepcoral}，因此性能下界接近「纯建模能否跨 RX 泛化」——答案是否定的，但这正是引入第\ref{ch:ch4}章 RCPA-T 的动机。
+
+\subsection{结果：Near-Chance 且方向不对称}
+\label{sec:ch3_crossrx_results}
+
+图~\ref{fig:ch3_crossrx} 汇总 stress test 结果。表~\ref{tab:ch3_crossrx} 给出数值对照。RX1$\rightarrow$RX2 方向：CNN-IQ 为 $4.2\pm0.0\%$，Ours 为 $18.1\pm3.9\%$——Ours 优于 CNN，但 18.1\% 仍\textbf{远低于} cross-day 的 75.0\%，且接近 24 类 chance level（4.17\%）。RX2$\rightarrow$RX1 方向：CNN-IQ 为 $23.6\pm15.3\%$，Ours 为 $15.3\pm7.1\%$——该方向 CNN 有时更优，呈现\textbf{高度不对称}。
+
+\begin{table}[htbp]
+  \centering
+  \caption{Strict cross-receiver source-only stress test（3 seeds，\%）}
+  \label{tab:ch3_crossrx}
+  \begin{tabular}{lcc}
+    \toprule
+    方向 & CNN-IQ & Ours \\
+    \midrule
+    RX1$\rightarrow$RX2 & $4.2\pm0.0$ & $\mathbf{18.1\pm3.9}$ \\
+    RX2$\rightarrow$RX1 & $23.6\pm15.3$ & $15.3\pm7.1$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.75\linewidth]{fig5_cross_receiver_stress.pdf}
-  \caption{跨接收机 stress test（limitation）}
+  \includegraphics[width=0.85\linewidth]{fig5_cross_receiver_stress.pdf}
+  \caption{Strict cross-receiver source-only stress test（3 seeds，ratio OOB 归一化）。RX1$\rightarrow$RX2 时 Ours 为 18.1\% 仍 near-chance；RX2$\rightarrow$RX1 方向不对称——\textbf{不能声称 receiver-invariant}。}
   \label{fig:ch3_crossrx}
 \end{figure}
 
-\section{本章小结}
+\subsection{分析与第 4 章动机}
+\label{sec:ch3_crossrx_analysis}
 
-OOB-guided cross-attentive RF-HSTU 显著提升同接收机跨日鲁棒性，但 strict cross-receiver 仍 near chance，引出第\ref{ch:ch4}章诊断与校准。
+上述结果支持三点结论：（1）第\ref{ch:ch3}章方法解决的是\textbf{同接收机跨日}鲁棒建模，而非跨接收机泛化；（2）OOB 路径在 cross-receiver 下可能引入\textbf{接收机诱导的谱偏置}，加剧设备--接收机特征纠缠——OOB 特征同时编码发射机非线性与接收机前端频率响应，在 source-only 迁移时无法区分二者\cite{alshawabka2020exposing_fingerprint,shen2024receiveragnostic}，这与第\ref{ch:ch4}章 OOB 接收机探针 72.7\% 准确率等诊断一致；（3）RX1$\rightarrow$RX2 与 RX2$\rightarrow$RX1 性能不对称表明，迁移方向取决于两台接收机相对增益、滤波器相位响应与噪声底差异，现有接收机无关表征学习结论\cite{ma2025receiver_independent_rffi,shen2024receiveragnostic,yang2025scrffi}不能简单外推至本数据集 strict protocol。RX2$\rightarrow$RX1 方向 CNN 达 23.6\% 而 Ours 仅 15.3\%，进一步说明 OOB 融合在跨 RX 时不总是有益——有时 OOB 路径放大的恰恰是接收机差异而非设备差异。
+
+因此，本文\textbf{不声称 receiver-invariant}；strict cross-receiver 场景需第\ref{ch:ch4}章 RCPA-T 等目标侧校准策略。本章 stress test 的价值在于：在引入第\ref{ch:ch4}章复杂校准方法之前，先以最小协议变更（仅换接收机、不给目标域标签）验证 cross-day 方法的边界，避免将 75.0\% 误读为「任意部署可用」。
+
+%==============================================================================
+\section{本章小结}
+\label{sec:ch3_summary}
+
+本章针对 same-receiver cross-day 闭集 LoRa 设备识别，提出 OOB-guided cross-attentive RF-HSTU 混合架构。方法层面，CNN stem 保留 patch 级局部 RF 失真；OOB 分支提供与带内互补的硬件谱证据；cross-attention 与门控残差（式\eqref{eq:ch3_cross_attn}--\eqref{eq:ch3_fuse}）实现选择性融合，避免 concat 导致的表征塌缩；RF-HSTU 提供轻量序列编码骨干；文件级 mean-logits voting 匹配实际认证场景\cite{shen2022scalable_lora_rffi,xie2021physical_layer_auth_survey}。
+
+实验层面，cross-day 主实验表明 Ours 达 $75.0\pm5.3\%$ File-Acc，较 CNN-IQ（$54.2\pm14.2\%$）提升 20.8 pp，bootstrap 95\% CI 为 $[+9.2,+32.5]$ pp；File-F1 由 $45.6\pm14.8\%$ 提升至 $67.9\pm6.8\%$。消融证实 cross-attention 是约 75\% 准确率的稳定来源，concat fusion collapse 至 9--18\%，无 OOB 的 RF-HSTU 为 66.7\%。LOCO 部署扩展显示一定泛化但波动大。Strict cross-receiver stress test 揭示 RX1$\rightarrow$RX2 时 Ours 仅 18.1\%（CNN 4.2\%），远低于 cross-day 性能，且迁移方向不对称——方法\textbf{不能}声称 receiver-invariant。
+
+本章\textbf{未}解决换接收机部署、复杂电磁扰动与开放集未知设备认证；后者分别由第\ref{ch:ch4}章 RCPA-T 目标域校准与第\ref{ch:ch5}章 EM/open-set 评估承担。第\ref{ch:ch4}章将从诊断视角量化 OOB 路径上的接收机诱导特征纠缠，并在 block-disjoint 少样本协议下给出可操作的跨接收机校准路径。
+
+对读者而言，本章最值得记住的三点经验是：（1）LoRa RFFI 的 OOB 证据需要\textbf{对齐式融合}，concat 在 cross-day 下不可靠；（2）75.0\% 的 cross-day 成绩建立在 same-receiver 与 z-score OOB 协议之上，换协议即换结论；（3）跨接收机 stress test 是方法边界检验的必要步骤，避免将建模层增益误报为部署层万能方案\cite{elmaghbub2021lora_wild,alshawabka2020exposing_fingerprint,xie2024rffi_iot_survey}。上述经验为后续两章的方法动机与实验设计提供了清晰起点。

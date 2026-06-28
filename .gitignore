@@ -1,0 +1,12 @@
+build/tectonic
+build/*.aux
+build/*.log
+build/*.out
+build/*.toc
+build/*.bbl
+build/*.blg
+build/*.fls
+build/*.fdb_latexmk
+build/*.synctex.gz
+*.aux
+*.log

@@ -1,53 +1,351 @@
 \chapter{跨接收机失配诊断与 RCPA-T 校准}
 \label{ch:ch4}
 
-本章对应 Paper 2，协议为 \textbf{block-disjoint cross-receiver}，与第\ref{ch:ch3}章 cross-day 不同。
+本章对应 Paper~2，在\textbf{block-disjoint cross-receiver}协议下研究「换接收机部署」导致的闭集识别失效与少样本目标校准。与第\ref{ch:ch3}章 same-receiver cross-day 及第\ref{ch:ch5}章 EM/open-set 协议相互独立，结论不可混用。第\ref{ch:ch3}章已表明：在严格跨接收机 stress test 下，即使 OOB-guided RF-HSTU 仍仅约 $18\%$ 文件级准确率，远低于 cross-day 的 $75\%$。本章首先给出跨接收机问题的形式化定义与 source-only 失败现象，继而通过物理层、表征层与决策层三级诊断揭示\textbf{接收机诱导的 OOB 特征纠缠}，最后提出接收机校准原型适应（Receiver-Calibrated Prototype Adaptation, RCPA）及其目标域变体 RCPA-T，在冻结第\ref{ch:ch3}章主干的前提下恢复目标接收机上的可用识别性能。
 
+%==============================================================================
 \section{跨接收机问题定义}
+\label{sec:ch4_problem}
 
-源接收机 $R_s$ 训练、目标接收机 $R_t$ 测试。Source-only 闭集约 19--21\%，接近 chance。目标：在少量目标域标签下恢复可用识别性能。
+\subsection{信号与观测模型}
 
+设设备 $d\in\{1,\ldots,C\}$ 发射基带符号序列 $s(t)$，发射机硬件非理想性可抽象为发射端指纹算子 $T_d(\cdot)$\cite{brik2008wireless_device_id,jian2020deeplearning_rf_fingerprinting,ding2019specific_emitter}。信号经室内多径信道 $H_c(\cdot)$ 传播后，由接收机 $r$ 的前端（LNA、混频、滤波与 ADC）进一步调制，记接收机响应为 $R_r(\cdot)$\cite{alshawabka2020exposing_fingerprint,shen2024receiveragnostic,razavi2011rf_microelectronics}。则接收端观测可写为
+\begin{equation}
+  x(t) = R_r\!\bigl(H_c(T_d(s(t)))\bigr) + n(t),
+  \label{eq:ch4_obs_model}
+\end{equation}
+其中 $n(t)$ 为加性噪声。在窄带 RFFI 设定下，短时窗口内 $H_c$ 近似时不变，而 $R_r$ 在更换网关/接收机时发生\textbf{系统性}变化\cite{ben2010domain_adaptation,yang2024cross_receiver_da,ma2025receiver_independent_rffi}。因此，同一设备 $d$ 在源接收机 $r_s$ 与目标接收机 $r_t$ 上产生的观测分布 $p(x\mid d,r_s)\neq p(x\mid d,r_t)$，构成典型的协变量偏移（covariate shift）\cite{ben2010domain_adaptation,ganin2016domain_adversarial}。
+
+\subsection{闭集识别任务与符号}
+
+考虑闭集 LoRa 设备识别：源域 $\mathcal{D}_s=\{(x_i,y_i)\}$ 为在 $r_s$ 上采集的带标签样本，$y_i\in\{1,\ldots,C\}$，$C=24$\cite{elmaghbub2021lora_wild,hamdaoui2022deeplearning,elmaghbub2021dataset_release}。部署阶段，流量在 $r_t\neq r_s$ 上观测。给定冻结混合特征提取器 $f(\cdot)$（第\ref{ch:ch3}章 OOB-guided RF-HSTU）\cite{paper1_placeholder}，每个窗口 $w$ 的 IQ 与 OOB 分支经 cross-attention 融合后得到嵌入 $z(w)\in\mathbb{R}^d$。目标是在\textbf{极少}目标域标注下，使 $r_t$ 上的文件级分类准确率尽可能恢复。
+
+本文采用\textbf{文件级}（file-level）认证式评估：每设备每接收机仅 1 个采集文件，文件内抽取 $256$ 个确定性窗口；最终预测对 query 块窗口嵌入取均值后判决\cite{shen2022scalable_lora_rffi,snell2017prototypical}。Chance level 为 $1/24\approx 4.17\%$。
+
+\subsection{与第\ref{ch:ch3}章的关系}
+
+第\ref{ch:ch3}章优化 same-receiver 鲁棒表征；本章\textbf{不修改}主干参数，仅分析跨接收机迁移失败机理，并研究目标侧轻量校准\cite{paper1_placeholder,shen2024receiveragnostic,ma2025cross_receiver_disentangle}。这一定位将「架构创新」与「部署校准」解耦，便于诚实评估 frozen backbone 在 honest target-side calibration 下可恢复的性能上界。
+
+%==============================================================================
+\section{Source-only 跨接收机失败}
+\label{sec:ch4_source_only_fail}
+
+\subsection{现象概述}
+
+若将在 $r_s$ 上训练的源分类器 $g(\cdot)$ 直接用于 $r_t$，不施加任何目标域校准，则闭集文件级准确率停留在 $19\%$--$21\%$ 区间，相对 24 类 chance level 仅略高， practically 不可用\cite{yang2025scrffi,cekic2020robust_wireless_fingerprinting}。
+
+表~\ref{tab:ch4_baseline} 汇总 source-only 基线。源训练 softmax 分类头（Source classifier）在 RX1$\rightarrow$RX2 与 RX2$\rightarrow$RX1 两方向上分别为 $19.4\pm 3.4\%$ 与 $20.8\pm 8.8\%$。若改用源域类原型（RCPA-S，见第\ref{sec:ch4_rcpa}节）做最近原型分类，性能更差（$15.3\pm 7.3\%$ / $13.0\pm 3.1\%$），说明\textbf{源接收机上的类几何在目标接收机上不可直接迁移}\cite{snell2017prototypical,wang2022ood_survey}。
+
+\input{tables/ch4_table_baseline}
+
+\subsection{方向不对称}
+
+RX1$\rightarrow$RX2 与 RX2$\rightarrow$RX1 的准确率与混淆结构并不镜像对称\cite{yang2024cross_receiver_da,yang2025scrffi}。以 hybrid 模型为例，RX1$\rightarrow$RX2 文件级准确率约 $12\%$--$21\%$（随 seed 波动），RX2$\rightarrow$RX1 略高但仍 near chance。该不对称性表明两台接收机构成\textbf{非对称域}，而非简单符号翻转，后续校准方法需分别报告两方向结果。
+
+\subsection{失败并非单纯嵌入坍缩}
+
+文件级余弦距离分析显示：对 hybrid fused 嵌入，同设备跨接收机样本对仍可保持相对接近（见第\ref{sec:ch4_entangle}节距离比 $0.22$），即\textbf{表征层并未完全丢失设备结构}\cite{cekic2020robust_wireless_fingerprinting,khosla2020supcon}。然而决策层已严重失效——这是本章将诊断重点从「特征是否存在」转向「决策边界是否可迁移」的原因。
+
+%==============================================================================
 \section{接收机诱导的 OOB 特征纠缠}
+\label{sec:ch4_entangle}
 
-跨接收机时，OOB 同时承载设备与接收机信息。诊断证据（图~\ref{fig:ch4_diag}）：
+\subsection{三级分析框架}
 
-\begin{itemize}
-  \item OOB 接收机探针准确率 \textbf{72.7\%}；
-  \item 跨 RX fused 嵌入距离比 collapse（约 0.22）；
-  \item 预测分布高度集中（top-1 mass 约 95.8\%）。
-\end{itemize}
+跨接收机失败不能仅用「域偏移」一笔带过\cite{ben2010domain_adaptation,shen2023receiveragnostic}。本文在三个层次展开诊断\cite{alshawabka2020exposing_fingerprint,hamdaoui2022deeplearning}：
+\begin{enumerate}
+  \item \textbf{物理层：} OOB 谱能量在 RX1/RX2 间的系统偏置；
+  \item \textbf{表征层：} 线性 receiver/device 探针在 main、OOB、fused 路径上的可分性；
+  \item \textbf{决策层：} 文件级准确率、混淆结构与 top-1 预测质量集中（collapse）。
+\end{enumerate}
+图~\ref{fig:ch4_diag} 汇总四项关键证据。
 
 \begin{figure}[htbp]
   \centering
   \includegraphics[width=0.95\linewidth]{fig1_diagnosis_summary.pdf}
-  \caption{跨接收机诊断：谱偏置、probe、距离比与预测 collapse}
+  \caption{跨接收机失败诊断。（a）OOB 嵌入编码强于 main/fused 的接收机信息；（b）RX2/RX1 OOB 能量比揭示接收机相关谱偏置；（c）CNN-IQ 嵌入中接收机偏移大于设备分离度，而 hybrid fused 嵌入保留部分同设备几何；（d）Source-only 预测在 RX1$\rightarrow$RX2 迁移下出现 collapse。}
   \label{fig:ch4_diag}
 \end{figure}
 
-\section{RCPA-T 方法}
+\subsection{OOB 路径接收机探针}
 
-冻结第\ref{ch:ch3}章主干与源分类器；用每设备 $K$ 个 labeled target windows 估计目标接收机类原型 $\mu_c^{(t)}$；推理时最近原型分类。Support/query 在块级不重叠。
+在 RX1 与 RX2 混合窗口上，分别提取 main-only、OOB-only 与 fused 嵌入，训练线性接收机二分类探针\cite{jian2020deeplearning_rf_fingerprinting,elmaghbub2020widescan}。结果如下：
+\begin{itemize}
+  \item OOB-only 路径 receiver-probe 准确率最高：\textbf{72.7\%}；
+  \item main 路径：62.4\%；fused 路径：50.2\%。
+\end{itemize}
+与此同时，OOB 路径 device-probe（24 类）在混合接收机窗口上达 \textbf{28.9\%}，高于 main 路径的 5.7\%。这表明 OOB 分支\textbf{同时}承载设备与接收机信息——即 receiver-induced \textbf{feature entanglement}（特征纠缠）\cite{elmaghbub2020widescan,hamdaoui2020deep_nn_features,zhou2021robust_rffi_iotj}。带外泄漏可编码硬件证据，但在跨接收机迁移时，接收机分量可主导迁移失败\cite{hamdaoui2022deeplearning,xie2021physical_layer_auth_survey}。
 
+\subsection{OOB 谱接收机偏置}
+
+物理层比较 RX2 与 RX1 的平均 OOB 能量谱\cite{elmaghbub2020widescan,goldsmith2005wireless_comm}：
+\begin{itemize}
+  \item 聚合 RX2/RX1 OOB 能量比：\textbf{1.44}；
+  \item 逐设备平均谱偏移：0.76；
+  \item 比谱标准差：0.17。
+\end{itemize}
+上述统计支持\textbf{接收机前端谱偏置}而非纯发射机差异，为 OOB 探针高准确率提供物理解释\cite{alshawabka2020exposing_fingerprint,shen2024receiveragnostic}。
+
+\subsection{嵌入距离比与预测 collapse}
+
+设 $d(\cdot,\cdot)$ 为文件级均值嵌入的余弦距离。定义距离比
+\begin{equation}
+  \rho = \frac{\mathbb{E}[d(z_d^{r_s}, z_d^{r_t})]}{\mathbb{E}[d(z_d^{r_t}, z_{d'}^{r_t})]},
+  \label{eq:ch4_dist_ratio}
+\end{equation}
+其中分子为同设备跨接收机距离，分母为不同设备同接收机距离。
+
+CNN-IQ 基线：$\rho=1.25>1$，接收机偏移\textbf{大于}设备分离度\cite{riyaz2018deep_cnn_radio_id,sankhe2019oracle}。Hybrid fused 嵌入：$\rho=0.22<1$，同设备跨 RX 对仍\textbf{方向更近}于异设备对——但 24 类 device-probe 仅 28.9\%，说明偏几何保留不等于可迁移决策边界\cite{wen2016center_loss,khosla2020supcon}。
+
+决策层上，RX1$\rightarrow$RX2 时 CNN-IQ 的 top-1 预测质量可高达 \textbf{95.8\%}（文件级），即模型几乎将所有样本压到 1--2 个类别；hybrid 模型略好但仍 near chance（约 $12\%$--$21\%$）。该 \textbf{prediction collapse} 与 receiver entanglement 一致：源域边界在目标域系统性错位\cite{cekic2020robust_wireless_fingerprinting,yang2024cross_receiver_da}。
+
+\subsection{诊断结论}
+
+跨接收机失败源于：（1）OOB 路径接收机--设备特征纠缠；（2）源域决策几何不可直接迁移。Frozen hybrid 主干保留部分同设备结构，使\textbf{轻量目标接收机原型校准}成为可行修复路径，而无需多接收机联合重训或对抗解耦\cite{shen2024receiveragnostic,ma2025cross_receiver_disentangle,ma2025receiver_independent_rffi}。
+
+%==============================================================================
+\section{诊断指标定义}
+\label{sec:ch4_metrics}
+
+为便于复现与对比，表~\ref{tab:ch4_diag_metrics} 形式化本章诊断指标。所有诊断在\textbf{冻结} $f(\cdot)$ 提取的嵌入与 OOB 谱上完成，不重训主干\cite{paper1_placeholder}。
+
+\begin{table}[htbp]
+  \centering
+  \caption{跨接收机诊断指标定义}
+  \label{tab:ch4_diag_metrics}
+  \begin{tabular}{p{0.22\linewidth}p{0.68\linewidth}}
+    \toprule
+    指标 & 定义与用途 \\
+    \midrule
+    Receiver-probe Acc & 线性分类器区分 RX1/RX2；越高说明嵌入中接收机信息越强 \\
+    Device-probe Acc & 混合 RX 窗口上 24 类线性探针；与 chance 4.17\% 对比 \\
+    OOB energy ratio & RX2/RX1 平均 OOB 谱能量比；刻画物理层谱偏置 \\
+    Distance ratio $\rho$ & 式\eqref{eq:ch4_dist_ratio}；$\rho>1$ 表示 RX 偏移主导，$\rho<1$ 表示部分保几何 \\
+    Top-1 file mass & 文件级预测中最高类占比；接近 100\% 表示 collapse \\
+    File-Acc / Macro-F1 & 主实验文件级 Top-1 准确率与宏平均 F1 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{探针协议：}对每种嵌入路径，按设备分层划分训练/测试，在文件级均值嵌入上训练 logistic 回归，报告 hold-out 准确率\cite{jian2020deeplearning_rf_fingerprinting}。
+
+\textbf{距离比协议：}对每个设备 $d$，计算 $r_s$ 与 $r_t$ 文件嵌入的余弦距离；分母取 $r_t$ 上所有异设备对的平均距离；最终在全体设备对上取均值\cite{snell2017prototypical}。
+
+\textbf{Collapse 指标：}对 source-only 分类器，统计每个方向 seed 下 query 文件的 top-1 类别占比分布，报告最大值\cite{cekic2020robust_wireless_fingerprinting}。
+
+%==============================================================================
+\section{RCPA-T 目标接收机原型校准}
+\label{sec:ch4_rcpa}
+
+\subsection{冻结主干与符号}
+
+沿用第\ref{ch:ch3}章 OOB-guided RF-HSTU 作为固定特征提取器 $f(\cdot)$\cite{paper1_placeholder}，本章\textbf{不更新}任何主干参数。校准仅在 fused 嵌入 $z(w)=f(x_w)$ 上进行，以隔离「目标侧校准」相对「架构变更」的独立贡献\cite{liang2020shot,snell2017prototypical}。
+
+\subsection{源域原型（RCPA-S）}
+
+源接收机 $r_s$ 上，类 $c$ 的源原型为
+\begin{equation}
+  \boldsymbol{\mu}_s^{(c)} = \frac{1}{|\mathcal{S}_s^{(c)}|}\sum_{w\in\mathcal{S}_s^{(c)}} z(w),
+  \label{eq:ch4_mu_s}
+\end{equation}
+其中 $\mathcal{S}_s^{(c)}$ 为源域类 $c$ 的标注窗口集合。目标 query 以余弦距离最近原型分类\cite{snell2017prototypical,wen2016center_loss}：
+\begin{equation}
+  \hat{y} = \arg\min_{c}\; d_{\cos}(\bar{z}, \boldsymbol{\mu}^{(c)}), \qquad \bar{z}=\mathrm{mean}_{w\in\mathcal{Q}} z(w).
+  \label{eq:ch4_pred}
+\end{equation}
+\textbf{RCPA-S} 取 $\boldsymbol{\mu}^{(c)}=\boldsymbol{\mu}_s^{(c)}$，即无目标校准的源原型基线。
+
+\subsection{目标域原型（RCPA-T）}
+
+在目标接收机 $r_t$ 上，对每类 $c$ 从标注 support 集均匀抽取 $K$ 个窗口，定义目标原型
+\begin{equation}
+  \boldsymbol{\mu}_t^{(c)} = \frac{1}{K}\sum_{w\in\mathcal{S}_t^{(c)}} z(w),
+  \label{eq:ch4_mu_t}
+\end{equation}
+其中 $|\mathcal{S}_t^{(c)}|=K$。\textbf{RCPA-T}（本章主方法）取 $\boldsymbol{\mu}^{(c)}=\boldsymbol{\mu}_t^{(c)}$，在目标接收机观测空间中\textbf{重估}类几何。
+
+\subsection{源--目标混合原型（RCPA-B，消融）}
+
+\textbf{RCPA-B} 为消融变体，固定混合
+\begin{equation}
+  \boldsymbol{\mu}^{(c)} = \alpha\boldsymbol{\mu}_s^{(c)} + (1-\alpha)\boldsymbol{\mu}_t^{(c)}, \quad \alpha=0.5,
+  \label{eq:ch4_mu_blend}
+\end{equation}
+不在 query 数据上调参。实验表明，在不对称 RX 偏移下，混合原型会重新引入源接收机偏置（第\ref{sec:ch4_baselines}节）。
+
+\subsection{Block-disjoint 四块划分协议}
+
+每个目标文件贡献 $256$ 个\textbf{确定性}窗口，划分为四个连续块，每块 64 窗\cite{snell2017prototypical,khosla2020supcon}：
+\begin{itemize}
+  \item \textbf{Block A}（校准块，无标签）：供无监督 TTA/CORAL 等使用；
+  \item \textbf{Block B}（support 块，有标签）：估计 $\boldsymbol{\mu}_t^{(c)}$ 或训练 K-shot 探针；
+  \item \textbf{Blocks C+D}（query 块，仅评估）：文件级准确率统计，\textbf{禁止}参与任何校准。
+\end{itemize}
+三组 split repeat 轮换块角色，使每块在各 repeat 中分别担任 A/B/query 一次；断言 calibration、support、query 窗口集合\textbf{零重叠}。
+
+\textbf{重要说明：}因每设备每接收机仅 1 个文件，$K$ 恒指每设备\textbf{标注窗口数}而非独立 enrollment 文件数。例如 $K=5$ 表示从 Block B 取 5 个 labeled 窗口，而非 5 次独立采集\cite{elmaghbub2021lora_wild,elmaghbub2021dataset_release}。
+
+\subsection{泄漏防护与部署模式}
+
+Query 窗口不得用于原型构造、伪标签筛选、置信度阈值或 CORAL 统计估计\cite{liang2020shot,sun2016deepcoral}。由此导出三种部署模式：
+\begin{itemize}
+  \item \textbf{Source-only：}无目标标签；使用 $g(\cdot)$ 或 RCPA-S；
+  \item \textbf{无标签目标校准：}Entropy-min TTA\cite{wang2021tent,lim2023ttn} 或 pseudo-proto TTA\cite{liang2020shot,yang2025scrffi} 仅读 Block A；
+  \item \textbf{$K$-shot 有标签校准：}RCPA-T 使用 Block B 的 $K$ 个 labeled 窗口。
+\end{itemize}
+RCPA-T 是\textbf{后验目标接收机校准}，而非新 RF-HSTU 架构，亦非主干重训方法\cite{paper1_placeholder,ma2025contrastive_lora_rffi}。
+
+%==============================================================================
+\section{实验设置}
+\label{sec:ch4_exp_setup}
+
+\subsection{数据集与接收机}
+
+采用 OSU LoRa 24 设备语料 \texttt{Diff\_Receivers\_Setup\_Indoor\_SameTx} 子集\cite{elmaghbub2021lora_wild,hamdaoui2022deeplearning,elmaghbub2021dataset_release}。两台室内接收机 RX1、RX2 在受控环境下观测同一发射机群；每设备每接收机 1 个文件，跨日合并后每方向 72 文件。Cross-receiver 评估因此是\textbf{文件级认证式}测试，support 在窗口级给出。
+
+\subsection{Checkpoint 与迁移方向}
+
+特征提取器为第\ref{ch:ch3}章 hybrid 主干在源接收机上的 3 个 random seed checkpoint\cite{paper1_placeholder}。评估 RX1$\rightarrow$RX2 与 RX2$\rightarrow$RX1 两方向；嵌入按方向/seed 提取一次，在所有 split repeat 间复用。
+
+\subsection{方法与 $K$ 取值}
+
+\textbf{主方法：}Source classifier、RCPA-S、RCPA-T（$K\in\{1,3,5,10,20\}$）、RCPA-B 消融。
+
+\textbf{补充基线：}Entropy-min TTA、Pseudo-proto TTA（受控诊断 run）、OOB 嵌入 CORAL 对齐\cite{sun2016deepcoral,ben2010domain_adaptation}、特征 mean-shift、同协议 K-shot linear probe 与 classifier-head fine-tuning\cite{wen2016center_loss,jian2020deeplearning_rf_fingerprinting}。
+
+\subsection{统计与实现细节}
+
+主实验每个方向每个 $K$ 聚合 $3$ seeds $\times$ $3$ split repeats（$n=9$ runs）。报告文件级准确率与 Macro-F1 的 mean$\,\pm\,$std\cite{shen2022scalable_lora_rffi}。RCPA 使用余弦距离原型分类；query 文件对 Blocks C+D 嵌入取均值后判决。TTA 基线仅在 Block A 上适应；CORAL/mean-shift 统计亦仅来自 Block A 与源域嵌入\cite{sun2016deepcoral,wang2021tent}。
+
+\subsection{公平性边界}
+
+本文\textbf{不}与在不同 enrollment 假设下重训的多接收机 receiver-agnostic 系统做数值对标\cite{shen2024receiveragnostic,ma2025receiver_independent_rffi,ma2025cross_receiver_disentangle}，而量化 frozen same-receiver backbone 在严格泄漏控制下、通过 honest target-side calibration 可恢复的性能。Cross-day RCPA 不在本章范围，以免与第\ref{ch:ch3}章 narrative 混淆\cite{paper1_placeholder,elmaghbub2021lora_wild}。
+
+%==============================================================================
 \section{主实验结果}
+\label{sec:ch4_main_results}
 
-表~\ref{tab:ch4_baseline}：source-only near chance。表~\ref{tab:ch4_rcpa} 与图~\ref{fig:ch4_shot}：RCPA-T pooled $K{=}5/10/20$ 为 \textbf{58.3\% / 69.4\% / 75.0\%}。
+\subsection{RCPA-T K-shot 曲线}
 
-\input{tables/ch4_table_baseline}
+表~\ref{tab:ch4_rcpa} 与图~\ref{fig:ch4_shot} 报告 RCPA-T 主结果。Pooled 两方向均值随 $K$ \textbf{单调上升}：
+\begin{itemize}
+  \item $K=1$：$33.1\pm 11.2\%$（相对 source classifier pooled $\approx 20.1\%$，$+13.0$ pp）；
+  \item $K=3$：$49.8\pm 11.4\%$；
+  \item $K=5$：\textbf{$58.3\pm 9.0\%$}（$+38.2$ pp）；
+  \item $K=10$：\textbf{$69.4\pm 9.7\%$}；
+  \item $K=20$：\textbf{$75.0\pm 8.0\%$}（$+54.9$ pp）。
+\end{itemize}
+$K=20$ 与第\ref{ch:ch3}章 same-receiver cross-day 的 $75.0\%$ 同量级，表明在目标接收机少量标注下可恢复\textbf{大部分}同接收机性能——但前提是已知 $K$ 个目标域标签，\textbf{非}无监督迁移\cite{paper1_placeholder,yang2025scrffi}。
+
 \input{tables/ch4_table_rcpa}
 
 \begin{figure}[htbp]
   \centering
   \includegraphics[width=0.85\linewidth]{fig2_rcpa_shotcurve.pdf}
-  \caption{RCPA-T K-shot 曲线}
+  \caption{RCPA-T K-shot 曲线（block-disjoint 目标接收机校准）。点为 3 个 checkpoint seed 与 3 次 split repeat 的文件级准确率均值；误差棒为标准差。}
   \label{fig:ch4_shot}
 \end{figure}
 
-同协议 K=5 时 linear probe 59.0\% 略高于 RCPA-T 58.3\%（约 0.7 pp，在 seed 方差内）。无标签对齐 baseline 约 20--25\%，无效。
+\subsection{方向分解}
 
+$K=5$ 时：RX1$\rightarrow$RX2 为 $57.4\pm 9.4\%$，RX2$\rightarrow$RX1 为 $59.3\pm 8.5\%$，两方向均显著优于 source-only，但存在数值不对称\cite{yang2024cross_receiver_da}。$K=10$ 时 RX2$\rightarrow$RX1（$71.3\pm 9.1\%$）略高于 RX1$\rightarrow$RX2（$67.6\pm 10.0\%$）；$K=20$ 时 RX1$\rightarrow$RX2 更高（$77.3\pm 7.1\%$ vs.\ $72.7\pm 8.1\%$）。
+
+\subsection{RCPA 变体消融}
+
+RX1$\rightarrow$RX2、$K=5$ 时：RCPA-S $15.3\pm 7.3\%$，RCPA-B $33.8\pm 4.1\%$，RCPA-T $57.4\pm 9.4\%$。Pooled $K=10$：RCPA-T $69.4\%$ vs.\ RCPA-B $37.0\%$。目标专用原型显著优于源原型与 0.5 混合，验证式\eqref{eq:ch4_mu_t} 的必要性。
+
+\textbf{OOB 表征均衡（机制验证）：}对 OOB 嵌入施加 CORAL\cite{sun2016deepcoral}，receiver-probe 从 75.1\% 降至 35.6\%，确认 OOB 含 substantial 接收机信息；但该嵌入级对齐\textbf{未}超过 RCPA-T 文件级准确率，仅作机理解释而非主部署方案\cite{ben2010domain_adaptation,ganin2016domain_adversarial}。
+
+%==============================================================================
+\section{同协议 Baseline 对比}
+\label{sec:ch4_baselines}
+
+\subsection{无标签校准：CORAL、Mean-shift 与 TTA}
+
+在相同 block-disjoint 协议下，无标签方法远弱于 K-shot RCPA-T\cite{liang2020shot,wang2021tent}：
+\begin{itemize}
+  \item Source classifier pooled：$20.1\pm 6.7\%$；
+  \item Feature mean-shift + 源分类头：$19.7\pm 8.1\%$；
+  \item Feature CORAL + 源分类头：$25.0\pm 10.4\%$（RX2$\rightarrow$RX1 稍高至 $30.6\pm 11.3\%$，仍 near chance）。
+\end{itemize}
+受控 RX1$\rightarrow$RX2 诊断 run（seed 0，split 0，仅 Block A 无标签适应）进一步表明 TTA \textbf{无法替代} labeled calibration\cite{wang2021tent,lim2023ttn}：Entropy-min TTA 文件级准确率 $20.8\%$（与 source $16.7\%$ 接近）；Pseudo-proto TTA 仅 $8.3\%$，且 top-1 file mass 升至 25.0\%，呈现 collapse 风险；同 run 下 RCPA-T $K=5$ 达 $45.8\%$。上述 TTA 结果为\textbf{负面对照}，不作为 RCPA-T 的同级 competitor\cite{yang2025scrffi}。
+
+\subsection{K-shot 参数化基线}
+
+同协议、同 $K$ labeled 窗口下，表~\ref{tab:ch4_kshot_inline} 对比 RCPA-T 与 parametric 校准\cite{snell2017prototypical,wen2016center_loss,jian2020deeplearning_rf_fingerprinting}。
+
+\begin{table}[htbp]
+  \centering
+  \caption{同协议 K-shot 基线对比（pooled 文件级准确率，\%）}
+  \label{tab:ch4_kshot_inline}
+  \small
+  \begin{tabular}{lccc}
+    \toprule
+    方法 & $K{=}1$ & $K{=}5$ & $K{=}10$ \\
+    \midrule
+    RCPA-T & $33.1\pm 11.2$ & $58.3\pm 9.0$ & $69.4\pm 9.7$ \\
+    Linear probe & $33.3\pm 10.4$ & $59.0\pm 12.2$ & $65.7\pm 11.2$ \\
+    Head FT（源初始化） & $30.3\pm 10.6$ & $53.9\pm 12.0$ & $63.9\pm 10.6$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+$K=5$ 时 linear probe $59.0\pm 12.2\%$ 较 RCPA-T $58.3\pm 9.0\%$ 高约 \textbf{0.7} percentage point，落在重叠标准差内，应视为\textbf{同量级}\cite{snell2017prototypical}。$K=10$ 时 RCPA-T $69.4\pm 9.7\%$ \textbf{高于} linear probe $65.7\pm 11.2\%$，且 cross-split 方差更小。Classifier-head fine-tuning 在 $K=5/10$ 均低于 RCPA-T 与 linear probe（如 $K=5$ pooled $53.9\pm 12.0\%$）。
+
+\textbf{定位：}本文\textbf{不}声称 RCPA-T 全面优于所有校准方法；RCPA-T 提供一种\textbf{非参数、无梯度}的目标接收机校准选项，在 $K=10$ 时更稳定，且优于 RCPA-B 与 head FT\cite{liang2020shot,khosla2020supcon}。若部署允许目标域梯度优化，K-shot linear probe 可作为更强的参数化替代；RCPA-T 则适用于强调部署简洁与原型可解释的场景（并与第\ref{ch:ch5}章开放集距离评分自然衔接）\cite{lee2018mahalanobis,bendale2016open_set}。
+
+%==============================================================================
+\section{讨论}
+\label{sec:ch4_discussion}
+
+\subsection{RCPA-T 为何有效}
+
+诊断表明：即使同设备跨 RX 嵌入仍部分接近（$\rho=0.22$），源域决策边界在目标域\textbf{错位}\cite{cekic2020robust_wireless_fingerprinting,yang2024cross_receiver_da}。RCPA-T 在目标接收机观测空间中用少量 labeled 证据\textbf{重估类几何}（式\eqref{eq:ch4_mu_t}），修复决策层而非强行学习 source-free 的 receiver-invariant 特征\cite{shen2024receiveragnostic,ma2025cross_receiver_disentangle}。这解释了 $K=5$ 即可带来 $+38.2$ pp 的大幅增益。
+
+\subsection{RCPA-B 为何欠优}
+
+式\eqref{eq:ch4_mu_blend} 将源接收机偏置重新注入目标原型。在 RX1/RX2 非对称偏移下，RCPA-B（$K=5$ 时 $33.8\%$）显著低于 RCPA-T（$57.4\%$），说明\textbf{目标专用原型}优于源--目标混合\cite{ben2010domain_adaptation,sun2016deepcoral}。
+
+\subsection{无监督适应为何失败}
+
+Entropy-min 与 pseudo-proto TTA 依赖目标域上置信且类多样的伪监督\cite{wang2021tent,liang2020shot}。在 RX1$\rightarrow$RX2 collapse 场景，预测质量集中于少数类，伪标签覆盖最多约 10 类，无法可靠恢复 24 类决策结构——与第\ref{sec:ch4_entangle}节诊断一致\cite{yang2025scrffi,lim2023ttn}。CORAL/mean-shift 仅边际优于 chance（$\approx 20\%$--$25\%$），同样远低于 K-shot labeled calibration。
+
+\subsection{与 receiver-agnostic 与 source-free RFFI 的关系}
+
+Receiver-agnostic 与解耦方法通过多接收机重训或对抗目标学习不变表征\cite{shen2024receiveragnostic,shen2023receiveragnostic,ma2025cross_receiver_disentangle,ma2025receiver_independent_rffi}；source-free SCRFFI 等则仅用无标签目标流量适应\cite{yang2025scrffi,yang2024cross_receiver_da,liang2020shot}。本章结果说明：在本文协议所文档的 severe collapse 场景下，无监督修复不足，而\textbf{小规模 labeled enrollment} 可带来数量级增益。本文提供同协议下对 CORAL、linear probe 与 head FT 的诚实对比\cite{sun2016deepcoral,snell2017prototypical,wang2021tent}，但不声称 receiver-independent 或 source-free 运行。
+
+\subsection{与第\ref{ch:ch3}章的互补}
+
+第\ref{ch:ch3}章解决 same-receiver 鲁棒\textbf{表征}；本章在\textbf{不变}该表征的前提下追问跨 RX \textbf{失败机理}与\textbf{校准修复}\cite{paper1_placeholder,hamdaoui2022deeplearning}。两章合成完整部署叙事：先获得强 same-RX 主干，再在换机部署时用 RCPA-T 做目标侧校准。
+
+\subsection{三种部署模式}
+
+\begin{enumerate}
+  \item \textbf{无目标标签：}source-only 为诚实基线，severe RX mismatch 下应预期 near chance；
+  \item \textbf{有无标签流量、无标签：}无监督 TTA/对齐在 mild shift 下或有效，但在本章 collapse 场景不可靠；
+  \item \textbf{可做小规模 labeled enrollment：}RCPA-T 提供无需重训主干、block-disjoint 可审计的实用中间路线。
+\end{enumerate}
+
+%==============================================================================
 \section{局限}
+\label{sec:ch4_limitations}
 
-需 labeled target windows；非 source-free；仅 RX1/RX2；未覆盖第\ref{ch:ch5}章 EM 与 open-set。
+\begin{itemize}
+  \item \textbf{非 source-free：}RCPA-T 需要每设备 $K$ 个\textbf{labeled target windows}，属于 calibration-aware 部署，不能声称无标签跨接收机认证\cite{liang2020shot,yang2025scrffi}。
+  \item \textbf{非新 backbone：}表征完全来自第\ref{ch:ch3}章预训练 checkpoint；本章贡献是诊断 + 校准策略，而非架构创新\cite{paper1_placeholder,ma2025contrastive_lora_rffi}。
+  \item \textbf{接收机规模有限：}实验仅在室内 RX1/RX2 上验证\cite{elmaghbub2021lora_wild,elmaghbub2021dataset_release}；户外、多网关、多厂商接收机外推需谨慎\cite{shen2024receiveragnostic,ma2025receiver_independent_rffi}。
+  \item \textbf{每设备单文件：}$K$ 指窗口而非独立 enrollment 文件；窗口级 support 由数据集结构决定，部署讨论中须明确说明\cite{elmaghbub2020widescan,snell2017prototypical}。
+  \item \textbf{Block-disjoint 严格协议：}support/query 块不重叠，数值可能低于宽松随机窗口划分；这是为避免少样本泄漏而有意为之\cite{khosla2020supcon,wang2022ood_survey}。
+  \item \textbf{OOB-Eq 仅为嵌入级：}CORAL 验证 OOB 纠缠机制，非波形级谱均衡\cite{sun2016deepcoral,elmaghbub2020widescan}。
+  \item \textbf{TTA 为诊断性负结果：}未纳入主表聚合；附录级 threshold sweep 记录 collapse 行为\cite{wang2021tent,lim2023ttn}。
+  \item \textbf{未覆盖 EM 与 open-set：}校准后模型在 CFO 等扰动与未知设备入网场景仍可能失效（第\ref{ch:ch5}章）\cite{feng2018nbi,liu2020nbi_lora,bendale2016open_set,hendrycks2017baseline}。
+  \item \textbf{未评估 cross-day RCPA：}目标日校准与目标接收机校准属于不同 shift 类型，避免与第\ref{ch:ch3}章 cross-day 结论混用\cite{elmaghbub2021lora_wild,cekic2020robust_wireless_fingerprinting}。
+\end{itemize}
 
+%==============================================================================
 \section{本章小结}
+\label{sec:ch4_summary}
 
-本章诊断 OOB 纠缠并提出 RCPA-T，在少样本目标校准下显著优于 source-only，引出复杂电磁与开放集场景的第\ref{ch:ch5}章。
+本章针对 LoRa RFFI 的 cross-receiver 闭集识别失败，给出可验证诊断框架：OOB 路径存在 receiver-induced feature entanglement（receiver-probe \textbf{72.7\%}，fused 距离比 \textbf{0.22}，CNN top-1 mass 最高 \textbf{95.8\%}），源域决策几何不可直接迁移。在冻结第\ref{ch:ch3}章 OOB-guided RF-HSTU 主干的前提下，提出 RCPA-T：用每设备 $K$ 个 labeled target-receiver 窗口估计 $\boldsymbol{\mu}_t^{(c)}$（式\eqref{eq:ch4_mu_t}），于 block-disjoint 四块协议下评估。主实验 $K=5/10/20$ pooled 文件级准确率分别为 \textbf{58.3\% / 69.4\% / 75.0\%}，较 source-only $\approx 20\%$ 提升 $38$--$55$ pp；$K=5$ 时与 linear probe（59.0\%）同量级，$K=10$ 时 RCPA-T 更优且方差更小。无标签 CORAL/mean-shift（$\approx 20\%$--$25\%$）与 TTA 负面对照表明：在 severe collapse 场景，无监督适应不能替代 labeled target calibration。
+
+诚实边界包括：需 labeled target windows、非 source-free、仅 RX1/RX2 验证、未解决 EM 应力与 open-set。跨接收机校准后，系统仍面临现场复杂电磁扰动与未知设备入网——这构成第\ref{ch:ch5}章的研究动机。

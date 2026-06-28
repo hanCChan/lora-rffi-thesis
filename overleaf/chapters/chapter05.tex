@@ -1,37 +1,208 @@
 \chapter{复杂电磁扰动与开放集未知设备认证}
 \label{ch:ch5}
 
-本章第三创新点定位为：\textbf{评估协议 + 开放集认证 + embedding scorer + 失效分析}，而非 EM-CR 新模型成功。
+本章对应全文第三项创新工作。需要预先明确的是：第三创新点的核心贡献在于\textbf{可复现的复杂电磁（Electromagnetic, EM）评估协议、开放集未知设备认证框架、嵌入空间评分器比较以及诚实的失效分析}，而\textbf{并非}扰动一致性训练（EM Consistency Regularization, EM-CR）新模型的成功\cite{li2021open_set_survey,wang2022ood_survey}。真实 LoRa 网关在完成第~\ref{ch:ch3}~章同接收机跨日闭集识别、以及第~\ref{ch:ch4}~章跨接收机校准之后，仍须面对现场复杂电磁环境与未登记设备接入两类挑战\cite{tan2022lora_security,xie2021physical_layer_auth_survey}。本章在第~\ref{ch:ch3}~章训练完成的 Ours 模型（无 EM 专项训练）上，系统量化上述边界。
 
-\section{问题定义}
+%==============================================================================
+\section{问题定义与研究动机}
+\label{sec:ch5_problem}
 
-真实部署需同时完成闭集识别与未知设备拒识。在第\ref{ch:ch3}章 Ours 模型（无 EM 训练）上构建 benchmark。协议：Day5 test，256 windows/file，mean-logits voting；open-set 20 known + 4 unknown，阈值在 val 选取。
+\subsection{复杂部署下的两类安全需求}
 
+LoRa 物理层认证系统在实际部署中需同时满足两类相互关联但不可混为一谈的需求\cite{zhang2019phy_layer_security_iot,lorawan_spec}。
+
+\textbf{（1）闭集识别鲁棒性。}在已知设备集合内，网关须对上行信号给出正确的设备身份判决。除第~\ref{ch:ch3}~章讨论的跨日期漂移与第~\ref{ch:ch4}~章讨论的跨接收机失配外，现场还存在加性噪声、载波频偏（Carrier Frequency Offset, CFO）、窄带干扰（Narrowband Interference, NBI）、本振相位噪声、接收机 I/Q 失衡以及前端滤波器频响漂移等扰动\cite{goldsmith2005wireless_comm,elmaghbub2021lora_wild,hamdaoui2022deeplearning}。这些扰动可能单独出现，也可能以混合应力形式叠加，从而改变 IQ 波形与带外谱形的可区分性\cite{alshawabka2020exposing_fingerprint,jian2020deeplearning_rf_fingerprinting}。
+
+\textbf{（2）开放集未知设备拒识。}认证场景并不要求系统在未知类中「选出最像的一个」，而要求对未登记硬件输出拒识\cite{bendale2016open_set,hendrycks2017baseline}。闭集分类器在训练阶段仅见过有限已知设备，测试阶段若强行 argmax，将对未知发射机产生不可控的误接受（False Acceptance, FA）\cite{yang2020open_world,li2021open_set_survey}。因此，开放集认证须引入独立于 argmax 的评分函数与阈值机制，并在验证集上完成阈值选取\cite{lee2018mahalanobis,liu2020energy_ood}。
+
+\subsection{本章研究问题}
+
+基于上述背景，本章在第~\ref{ch:ch3}~章 Ours 模型（OOB-guided cross-attentive RF-HSTU，same-receiver cross-day 训练，\textbf{无} EM 专项训练）上，构建可复现 benchmark，并回答以下四个问题：
+\begin{enumerate}
+  \item 各类单扰动与混合应力下，闭集文件级识别如何退化？
+  \item 相对 CNN-IQ 基线，OOB RF-HSTU 是否在扰动下仍保持优势？优势是否具有扰动类型依赖性？
+  \item 开放集未知设备拒识应优先采用何种评分器：Softmax 置信度、能量分数，还是嵌入空间几何距离？
+  \item 电磁应力是否会同时破坏已知类分类与未知类拒识，从而揭示系统级失效模式？
+\end{enumerate}
+
+\subsection{与前三章的关系及创新点定位}
+
+第~\ref{ch:ch3}~章解决同接收机跨日闭集建模；第~\ref{ch:ch4}~章解决跨接收机少样本校准；本章\textbf{不再训练新 backbone}，而是在固定 checkpoint 上扩展评估维度\cite{ahmed2024lora_rffi_survey,xie2024rffi_iot_survey}。第三创新点因此定位为：\textbf{评估协议 + 开放集认证 + embedding scorer + 失效分析}，而非提出通过 EM-CR 获得稳定鲁棒增益的新训练范式（见第~\ref{sec:ch5_emcr}~节）。
+
+%==============================================================================
+\section{评估协议与实验设置}
+\label{sec:ch5_protocol}
+
+\subsection{数据划分与模型来源}
+
+闭集 EM 评估沿用第~\ref{ch:ch3}~章 same-receiver cross-day 协议：训练日 Day1--3，验证日 Day4，测试日 Day5；接收机固定为 manifest 中单一室内接收机\cite{elmaghbub2021dataset_release,paper1_placeholder}。所用模型为 \texttt{F\_cross\_attn\_chirp\_plain} 在 5 个随机种子下的训练 checkpoint；本章闭集主表以 \textbf{seed0} 报告，开放集实验在 \textbf{3 个 unknown-split seeds} 上报告均值$\pm$标准差。
+
+\textbf{重要边界：}本章\textbf{不是} cross-receiver 实验章，也\textbf{不是} RCPA-T 校准章；83.3\% clean 准确率与第~\ref{ch:ch3}~章 75.0\% 跨 seed 均值不可直接混称为「同一设置下的性能」，差异来自评估窗口数、seed 选择与是否全文件投票等协议细节（见附录~\ref{app:protocol}）。
+
+\subsection{推理与投票}
+
+对每个测试文件，从中均匀抽取 $W=256$ 个窗口；各窗口经模型前向得到 logits 后，采用\textbf{文件级 mean-logits voting} 聚合\cite{shen2021lora_jsac,shen2022scalable_lora_rffi}。该设置与第~\ref{ch:ch3}~章一致，但每文件窗口数固定为 256，以便在 EM 扰动 sweep 下控制计算量并保持可复现性。
+
+\subsection{开放集划分}
+
+开放集协议从 24 类设备中选取 \textbf{20 类 known} 参与闭集训练与已知类测试，\textbf{4 类 unknown} 仅出现在测试阶段\cite{bendale2016open_set,hendrycks2017baseline}。unknown 类来自已采集设备集合的 hold-out 划分，而非野外未知型号；该设定便于在有限数据下重复实验，但外推至真实未知硬件时仍需谨慎（见第~\ref{ch:conclusion}~章讨论）。拒识阈值 $\tau$ 在验证集上按目标 FAR 或 EER 准则选取，\textbf{不使用测试集调参}。
+
+\subsection{评价指标}
+
+闭集 EM 报告文件级准确率（File-Acc, \%）。开放集报告 AUROC、等错误率（Equal Error Rate, EER）、误受率（FAR）、误拒率（FRR）及 FPR@95TPR\cite{hendrycks2017baseline,lee2018mahalanobis,wang2022ood_survey}。所有 EM 扰动均在\textbf{测试阶段}合成施加，训练集保持不变，以隔离「未做 EM 训练的主干模型」在应力下的泛化边界\cite{cekic2020robust_wireless_fingerprinting,zhou2021robust_rffi_iotj}。
+
+%==============================================================================
 \section{复杂电磁扰动建模}
+\label{sec:ch5_em_model}
 
-对 IQ 施加 AWGN、CFO、窄带干扰（NBI）、相位噪声、I/Q imbalance、滤波器漂移及 mixed stress。图~\ref{fig:ch5_em} 为 Ours 闭集退化曲线。
+\subsection{扰动施加流程}
+
+设观测到的离散 IQ 样本为 $\mathbf{x}[n]=I[n]+jQ[n]$，$n=0,\ldots,N-1$。测试阶段对每窗口独立施加表~\ref{tab:ch5_perturb} 所列扰动之一或组合，再送入与 clean 条件相同的前向推理管线。采样率 $F_s=1\,\mathrm{MHz}$，LoRa 带宽 $B=125\,\mathrm{kHz}$，与 OSU LoRa 采集配置一致\cite{elmaghbub2021dataset_release,huang2021lora_phy}。实现代码见仓库 \texttt{experiments/em\_robustness\_openset/}（commit \texttt{f9dbe1c}）。
+
+\begin{table}[htbp]
+  \centering
+  \caption{复杂电磁扰动 benchmark 概览}
+  \label{tab:ch5_perturb}
+  \begin{tabular}{llll}
+    \toprule
+    扰动类型 & 物理含义 & 测试强度示例 & 主要影响 \\
+    \midrule
+    AWGN & 热噪声/环境噪声 & SNR 40$\rightarrow$0\,dB & SNR$\leq$25\,dB 急剧崩溃 \\
+    CFO & 本振/同步频偏 & $\epsilon_{\mathrm{CFO}}$ 0$\rightarrow$0.1 & \textbf{最强破坏源之一} \\
+    NBI & 带内窄带干扰 & SIR 30$\rightarrow$0\,dB & 相对温和 \\
+    Phase noise & 本振相位抖动 & $\sigma_\phi$ 0$\rightarrow$0.1 & 大 $\sigma$ 显著下降 \\
+    IQ imbalance & 接收 I/Q 失衡 & 0$\rightarrow$5\,dB / 0$\rightarrow$10° & 中等退化 \\
+    Filter drift & 前端频响倾斜 & tilt 0$\rightarrow$0.4 & 中等退化 \\
+    Mixed stress & 多扰动组合 & AWGN+CFO 等 & 接近最差单扰动 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{加性高斯白噪声（AWGN）}
+
+AWGN 模拟接收机热噪声与等效信道噪声\cite{proakis2008digital_comm,goldsmith2005wireless_comm}。设信号平均功率 $P_s=\mathbb{E}[|x[n]|^2]$，目标信噪比 $\mathrm{SNR}_{\mathrm{dB}}$，则
+\begin{equation}
+  \mathrm{SNR}_{\mathrm{lin}} = 10^{\mathrm{SNR}_{\mathrm{dB}}/10}, \quad
+  \sigma_n^2 = \frac{P_s}{2\,\mathrm{SNR}_{\mathrm{lin}}},
+  \label{eq:ch5_awgn}
+\end{equation}
+各 I/Q 通道独立施加 $\mathcal{N}(0,\sigma_n^2)$ 噪声：
+\begin{equation}
+  x'[n] = x[n] + n_I[n] + j\,n_Q[n].
+  \label{eq:ch5_awgn2}
+\end{equation}
+
+\subsection{载波频偏（CFO）}
+
+CFO 由发射/接收本振不一致引起，在基带表现为时变相位旋转\cite{chen2021lora_cfo,razavi2011rf_microelectronics}。绝对频偏 $\Delta f$（Hz）作用下，
+\begin{equation}
+  x'[n] = x[n]\,\exp\!\left(j\frac{2\pi\Delta f\,n}{F_s}\right).
+  \label{eq:ch5_cfo}
+\end{equation}
+本文采用\textbf{归一化 CFO} $\epsilon_{\mathrm{CFO}}$，定义为 $\Delta f=\epsilon_{\mathrm{CFO}}\cdot B$，以便与 LoRa 信道带宽对齐\cite{shen2022scalable_lora_rffi,reynolds2002gaussian}。LoRa CSS 对 CFO 极为敏感：当 $\epsilon_{\mathrm{CFO}}$ 达到 0.003 及以上时，de-chirp 后能量峰可能发生严重偏移，导致指纹特征几何结构被破坏\cite{chen2021lora_cfo,liu2020nbi_lora}。
+
+\subsection{窄带干扰（NBI）}
+
+带内窄带干扰建模为单音分量叠加\cite{feng2018nbi,liu2020nbi_lora}：
+\begin{equation}
+  x'[n] = x[n] + A\cos\!\left(2\pi f_i \frac{n}{F_s} + \phi\right),
+  \label{eq:ch5_nbi}
+\end{equation}
+其中 $f_i$ 为干扰频率，$\phi\sim\mathcal{U}(0,2\pi)$。若以信干比 $\mathrm{SIR}_{\mathrm{dB}}$ 指定强度，则干扰幅度满足 $A^2/2 = P_s / 10^{\mathrm{SIR}_{\mathrm{dB}}/10}$。该模型近似邻道泄漏、共信道窄带源等场景\cite{goldsmith2005wireless_comm}。
+
+\subsection{相位噪声}
+
+本振相位噪声采用离散随机游走模型\cite{borah2007phase_noise,razavi1997phase_noise}：
+\begin{equation}
+  \phi[n] = \phi[n-1] + \eta[n], \quad \eta[n]\sim\mathcal{N}(0,\sigma_\phi^2),
+  \qquad
+  x'[n] = x[n]\,\exp\!\bigl(j\phi[n]\bigr).
+  \label{eq:ch5_phase}
+\end{equation}
+$\sigma_\phi$ 越大，星座图旋转扩散越严重，带外谱线展宽亦加剧\cite{razavi2011rf_microelectronics}。
+
+\subsection{I/Q 失衡}
+
+接收机正交解调非理想性可通过幅度--相位联合模型刻画\cite{schreier2008iq_imbalance,razavi2011rf_microelectronics}。设 I 路增益偏差 $\Delta G$（dB），正交相位误差 $\Delta\varphi$（度），则
+\begin{equation}
+  I'[n] = 10^{\Delta G/20}\,I[n], \qquad
+  Q'[n] = \cos\Delta\varphi\,Q[n] + \sin\Delta\varphi\,I[n].
+  \label{eq:ch5_iq}
+\end{equation}
+镜像泄漏与谱不对称将改变 OOB 分支输入，从而间接影响融合嵌入\cite{elmaghbub2020widescan,zhou2021robust_rffi_iotj}。
+
+\subsection{滤波器频响漂移}
+
+接收前端或电缆损耗随频率变化可近似为线性倾斜的频域增益\cite{goldsmith2005wireless_comm}。对 $x[n]$ 作 DFT 得 $X[k]$，则
+\begin{equation}
+  X'[k] = X[k]\cdot 10^{\,\beta\, f[k]/f_{\max}\,/20},
+  \label{eq:ch5_filter}
+\end{equation}
+其中 $\beta$ 为跨观测频带的倾斜量（dB），$f[k]$ 为第 $k$ 个频点。逆变换得 $x'[n]$。该操作模拟前端滚降变化对带内/带外相对能量的调制。
+
+\subsection{混合应力}
+
+Mixed stress 预设（如 AWGN 10\,dB + $\epsilon_{\mathrm{CFO}}=0.05$）用于近似多因素同时恶化的复合场景\cite{elmaghbub2021lora_wild,hamdaoui2022deeplearning}。实验表明，复合应力下的性能往往接近各单扰动中最差者，提示部署侧需优先消除主导失效因子（尤其是 CFO）。
+
+%==============================================================================
+\section{闭集识别下的电磁鲁棒性评估}
+\label{sec:ch5_closed}
+
+\subsection{Ours 主结果}
+
+图~\ref{fig:ch5_em} 给出 Ours 在六类单扰动及 mixed stress 下的闭集退化曲线。表~\ref{tab:ch5_closed} 汇总 seed0 关键工作点。
+
+\begin{table}[htbp]
+  \centering
+  \caption{Ours 闭集 EM 鲁棒性摘要（seed0，File-Acc，\%）}
+  \label{tab:ch5_closed}
+  \begin{tabular}{lccc}
+    \toprule
+    扰动族 & Clean & 中度应力 & 强应力 \\
+    \midrule
+    AWGN & 83.3 & 70.8（30\,dB） & 4.2（$\leq$10\,dB） \\
+    CFO & 83.3 & 20.8（0.001） & 4.2（$\geq$0.003） \\
+    NBI & 83.3 & 87.5（SIR 10\,dB） & 75.0（0\,dB） \\
+    Phase noise & 83.3 & 79.2（$\sigma{=}0.01$） & 16.7（$\sigma{\geq}0.05$） \\
+    IQ imbalance & 83.3 & 83.3（1\,dB） & 50.0（5\,dB） \\
+    Filter drift & 83.3 & 75.0（0.1） & 50.0（0.4） \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{冻结主数值：}Clean \textbf{83.3\%}；AWGN 30\,dB \textbf{70.8\%}；CFO $\epsilon_{\mathrm{CFO}}\geq 0.003$ 约 \textbf{4.2\%}；NBI SIR 10\,dB \textbf{87.5\%}。Clean 83.3\% 与第~\ref{ch:ch3}~章单 seed 峰值一致，说明 EM 评估管线与 checkpoint 加载正确；core-change 审计亦确认默认推理仍为 83.33\%\cite{paper1_placeholder}.
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.9\linewidth]{fig5_1_em_robustness_curves.pdf}
-  \caption{闭集 EM 鲁棒性退化曲线（Ours）}
+  \includegraphics[width=0.88\linewidth]{fig5_1_em_robustness_curves.pdf}
+  \caption{Ours 闭集 EM 鲁棒性退化曲线（Day5 test，256 windows/file，mean-logits voting）}
   \label{fig:ch5_em}
 \end{figure}
 
-\section{闭集电磁鲁棒性}
+\subsection{扰动敏感性排序}
 
-Clean \textbf{83.3\%}；AWGN 30\,dB 70.8\%；CFO norm $\geq 0.003$ 约 \textbf{4.2\%}；NBI SIR 10\,dB \textbf{87.5\%}（相对温和）。图~\ref{fig:ch5_rank} 为敏感性排序：CFO/强 AWGN 最强。
+图~\ref{fig:ch5_rank} 按扰动族平均鲁棒准确率与相对 clean 的降幅排序。\textbf{CFO 与强 AWGN} 是对当前系统破坏最强的两类应力；\textbf{窄带干扰} 在 SIR 10--30\,dB 区间相对温和（仍约 83--87.5\%）。按扰动族统计，AWGN 族平均鲁棒准确率约 31.3\%（最低 4.2\%），CFO 族约 6.3\%（最低 4.2\%），NBI 族约 82.3\%（最低 75.0\%）。
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.75\linewidth]{fig5_3_em_stress_ranking.pdf}
-  \caption{扰动敏感性排序}
+  \includegraphics[width=0.78\linewidth]{fig5_3_em_stress_ranking.pdf}
+  \caption{扰动敏感性排序：CFO 与强 AWGN 降幅最大，NBI 相对温和}
   \label{fig:ch5_rank}
 \end{figure}
 
-\section{CNN-IQ 与 Ours 对比}
+\subsection{闭集核心结论}
 
-表~\ref{tab:ch5_cnn}。Clean 62.5 vs 83.3（+20.8 pp）；NBI 10 dB 29.2 vs 87.5（+58.3 pp）；CFO 0.003 均为 4.2\%——共同失效。
+\begin{enumerate}
+  \item 在未做 EM 专项训练的前提下，Ours 对轻度 AWGN 与 NBI 具有一定鲁棒性，但对 $\epsilon_{\mathrm{CFO}}\geq 0.003$ 出现\textbf{系统级崩溃}（约 chance level 4.2\%）；
+  \item CFO 的影响并非单纯「分类置信度下降」，而是 de-chirp 对齐失败导致的\textbf{物理层结构性失效}，难以仅靠网络结构改进完全消除\cite{chen2021lora_cfo,shen2022scalable_lora_rffi}；
+  \item Phase noise、IQ imbalance 与 filter drift 在中等强度下造成中等退化，提示接收机标定与前端一致性仍影响 RFFI 长期稳定性\cite{hamdaoui2022deeplearning,elmaghbub2021lora_wild}。
+\end{enumerate}
+
+%==============================================================================
+\section{CNN-IQ 与 OOB RF-HSTU 对比}
+\label{sec:ch5_cnn}
+
+为判断 EM 应力下的优势是否来自 OOB 融合架构，本节在相同 checkpoint 协议下对比 CNN-IQ 基线与 Ours（表~\ref{tab:ch5_cnn}，图~\ref{fig:ch5_cnn}）。
 
 \input{tables/ch5_table_cnn}
 
@@ -40,56 +211,205 @@ Clean \textbf{83.3\%}；AWGN 30\,dB 70.8\%；CFO norm $\geq 0.003$ 约 \textbf{4
   \begin{subfigure}{0.32\linewidth}
     \includegraphics[width=\linewidth]{fig5_cnn_vs_ours_awgn.pdf}
     \caption{AWGN}
-  \end{subfigure}
+  \end{subfigure}\hfill
   \begin{subfigure}{0.32\linewidth}
     \includegraphics[width=\linewidth]{fig5_cnn_vs_ours_cfo.pdf}
     \caption{CFO}
-  \end{subfigure}
+  \end{subfigure}\hfill
   \begin{subfigure}{0.32\linewidth}
     \includegraphics[width=\linewidth]{fig5_cnn_vs_ours_narrowband.pdf}
     \caption{NBI}
   \end{subfigure}
-  \caption{CNN-IQ 与 Ours 在 EM 下的对比}
+  \caption{CNN-IQ 与 Ours 在 EM 应力下的闭集对比（seed0）。NBI 差距最大；CFO 下两者共同失效}
   \label{fig:ch5_cnn}
 \end{figure}
 
-\section{开放集未知设备认证}
+\textbf{冻结对比数值：}Clean 上 CNN-IQ 62.5\% vs Ours 83.3\%（+20.8\,pp）；AWGN 30\,dB 上 62.5\% vs 70.8\%（+8.3\,pp）；NBI SIR 10\,dB 上 29.2\% vs 87.5\%（\textbf{+58.3\,pp}）；CFO $\epsilon_{\mathrm{CFO}}=0.003$ 上两者均为 \textbf{4.2\%}（0\,pp 差距）。
 
-Prototype AUROC \textbf{$0.917\pm0.059$}，Mahalanobis $0.913\pm0.062$；MSP $0.425$，Energy $0.575$。图~\ref{fig:ch5_os_clean}。
+分析如下：
+\begin{itemize}
+  \item Ours 在 clean、AWGN 30\,dB 与 NBI 10\,dB 下显著优于 CNN-IQ，最大差距出现在窄带干扰，体现 OOB 路径对部分带内干扰的间接鲁棒性\cite{elmaghbub2020widescan,shen2021lora_jsac}；
+  \item CFO 0.003 下两者同时 collapse，说明该失效模式\textbf{不是}架构排序问题，而是 CSS 物理层对频偏的结构性敏感\cite{chen2021lora_cfo,alshawabka2020exposing_fingerprint}；
+  \item Filter drift 0.2 处 Ours 66.7\% vs CNN 50.0\%（+16.7\,pp），进一步支持带外谱证据在频响失配下的辅助作用\cite{zhou2021robust_rffi_iotj}。
+\end{itemize}
+
+%==============================================================================
+\section{开放集未知设备认证方法与评分函数}
+\label{sec:ch5_scorers}
+
+\subsection{问题形式化}
+
+设已知设备集合 $\mathcal{Y}_{\mathrm{known}}=\{1,\ldots,C_k\}$，$C_k=20$；未知设备集合 $\mathcal{Y}_{\mathrm{unk}}$ 仅含测试样本。对嵌入 $z=f_\theta(x)\in\mathbb{R}^d$，开放集决策函数为
+\begin{equation}
+  g(x)=
+  \begin{cases}
+    \hat{y}=\arg\max_c s_c(x), & s^*(x)\geq\tau \ \land\ \hat{y}\in\mathcal{Y}_{\mathrm{known}},\\[4pt]
+    \text{reject}, & \text{otherwise},
+  \end{cases}
+  \label{eq:ch5_openset}
+\end{equation}
+其中 $s^*(x)$ 为拒识评分，$\tau$ 在验证集选取\cite{bendale2016open_set,hendrycks2017baseline}。
+
+\subsection{Softmax 最大概率（MSP）}
+
+MSP 利用闭集训练后的 Softmax 置信度\cite{hendrycks2017baseline,yang2020open_world}：
+\begin{equation}
+  s_{\mathrm{MSP}}(x) = \max_{c\in\mathcal{Y}_{\mathrm{known}}} \mathrm{softmax}(\mathbf{W} z + \mathbf{b})_c.
+  \label{eq:ch5_msp}
+\end{equation}
+MSP 实现简单，但在分布外样本上常出现过度自信\cite{li2021open_set_survey,wang2022ood_survey}。
+
+\subsection{能量分数（Energy）}
+
+Liu 等提出的能量分数定义为\cite{liu2020energy_ood}
+\begin{equation}
+  E(x;T) = -T\log\sum_{c=1}^{C_k}\exp\!\left(\frac{f_c(x)}{T}\right),
+  \label{eq:ch5_energy}
+\end{equation}
+其中 $f_c(x)$ 为第 $c$ 类 logit，$T$ 为温度。拒识时取 $s_{\mathrm{Energy}}(x)=-E(x;T)$，即能量越低越倾向 known\cite{wang2022ood_survey}。
+
+\subsection{类原型距离（Prototype）}
+
+在验证集 known 样本上估计每类嵌入均值 $\boldsymbol{\mu}_c=\frac{1}{N_c}\sum_{i:y_i=c} z_i$\cite{snell2017prototypical,khosla2020supcon}。测试样本到最近原型的距离为
+\begin{equation}
+  d_{\mathrm{proto}}(x) = \min_{c\in\mathcal{Y}_{\mathrm{known}}} \|z(x)-\boldsymbol{\mu}_c\|_2.
+  \label{eq:ch5_proto}
+\end{equation}
+拒识评分取 $s_{\mathrm{Proto}}(x)=-d_{\mathrm{proto}}(x)$：距离越大越倾向 unknown。Prototype 评分与对比学习/度量学习思想一致，适合嵌入空间已具类内紧凑性的表征\cite{wen2016center_loss,khosla2020supcon}。
+
+\subsection{Mahalanobis 距离}
+
+Lee 等建议在特征空间使用类条件 Mahalanobis 距离\cite{lee2018mahalanobis}：
+\begin{equation}
+  d_{\mathrm{Maha}}(x) = \min_{c\in\mathcal{Y}_{\mathrm{known}}}
+  \sqrt{\bigl(z-\boldsymbol{\mu}_c\bigr)^\top\boldsymbol{\Sigma}_c^{-1}\bigl(z-\boldsymbol{\mu}_c\bigr)},
+  \label{eq:ch5_maha}
+\end{equation}
+其中 $\boldsymbol{\Sigma}_c$ 为第 $c$ 类嵌入协方差（实践中可用对角或 Ledoit--Wolf 收缩估计）。Mahalanobis 评分对各类椭球形状差异更敏感，在部分 EM 条件下可与 Prototype 形成互补\cite{lee2018mahalanobis,wang2022ood_survey}。
+
+%==============================================================================
+\section{Clean 条件下开放集认证实验}
+\label{sec:ch5_os_clean}
+
+表~\ref{tab:ch5_os_clean} 与图~\ref{fig:ch5_os_clean} 汇总 clean 条件下四种评分器的 3-seed 结果。
+
+\begin{table}[htbp]
+  \centering
+  \caption{Clean 开放集认证结果（3 seeds，均值$\pm$标准差）}
+  \label{tab:ch5_os_clean}
+  \begin{tabular}{lccccc}
+    \toprule
+    Scorer & AUROC & EER & FAR & FRR & Known Acc (\%) \\
+    \midrule
+    \textbf{Prototype} & \textbf{0.917$\pm$0.059} & 0.0 & 0.17 & 0.13 & 81.7 \\
+    Mahalanobis & 0.913$\pm$0.062 & 0.0 & 0.25 & 0.13 & 81.7 \\
+    Energy & 0.575$\pm$0.118 & 0.017 & 0.58 & 0.33 & 81.7 \\
+    MSP & 0.425$\pm$0.221 & 0.033 & 0.58 & 0.52 & 81.7 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{冻结主数值：}Prototype AUROC \textbf{$0.917\pm 0.059$}；Mahalanobis \textbf{0.913}；MSP \textbf{0.425}；Energy 0.575。
 
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.8\linewidth]{fig5_2_openset_clean.pdf}
-  \caption{Clean open-set 各 scorer 对比}
+  \includegraphics[width=0.82\linewidth]{fig5_2_openset_clean.pdf}
+  \caption{Clean 条件下各开放集评分器 AUROC/EER 对比（20 known + 4 unknown，3 seeds）}
   \label{fig:ch5_os_clean}
 \end{figure}
 
-\section{EM stress 下的 open-set}
+\textbf{结论：}嵌入空间 Prototype / Mahalanobis \textbf{明显优于} Softmax 派生的 MSP 与 Energy\cite{lee2018mahalanobis,liu2020energy_ood,hendrycks2017baseline}。在 LoRa 认证场景下，应优先采用几何距离评分，而非仅依赖闭集训练后的置信度\cite{li2021open_set_survey,bendale2016open_set}。个别 seed 出现 AUROC$=1.0$ 与小样本 unknown 划分有关，正文以 3-seed 均值为准。
 
-图~\ref{fig:ch5_os_em}：AWGN 30 dB Proto AUROC 0.896；CFO 0.003 AUROC \textbf{0.492}，known acc \textbf{3.3\%}——同时摧毁分类与拒识。
+%==============================================================================
+\section{电磁应力下的开放集认证}
+\label{sec:ch5_os_em}
+
+\subsection{Prototype 评分在 EM 下的表现}
+
+表~\ref{tab:ch5_os_em} 给出 Prototype 评分器在代表性 EM 条件下的 3-seed 均值。图~\ref{fig:ch5_os_em} 进一步展示 AUROC 与 known accuracy 的联合退化。
+
+\begin{table}[htbp]
+  \centering
+  \caption{开放集认证在 EM 应力下的表现（Prototype，3 seeds 均值）}
+  \label{tab:ch5_os_em}
+  \begin{tabular}{lccc}
+    \toprule
+    条件 & AUROC & Known Acc (\%) & 主要发现 \\
+    \midrule
+    Clean & 0.917 & 81.7 & 基线可靠 \\
+    AWGN 30\,dB & 0.896 & 70.0 & 拒识较稳 \\
+    AWGN 20\,dB & 0.646 & 28.3 & 强 AWGN 双任务受损 \\
+    \textbf{CFO 0.003} & \textbf{0.492} & \textbf{3.3} & \textbf{known + unknown 双崩} \\
+    NBI 10\,dB & 0.908 & 85.0 & 与闭集一致，相对温和 \\
+    Mixed AWGN+CFO & 0.429 & 8.3 & 复合应力最难 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 \begin{figure}[htbp]
   \centering
   \begin{subfigure}{0.48\linewidth}
     \includegraphics[width=\linewidth]{fig5_4_auroc_under_em.pdf}
     \caption{AUROC under EM}
-  \end{subfigure}
+  \end{subfigure}\hfill
   \begin{subfigure}{0.48\linewidth}
     \includegraphics[width=\linewidth]{fig5_6_known_acc_under_em.pdf}
-    \caption{Known acc under EM}
+    \caption{Known Acc under EM}
   \end{subfigure}
-  \caption{开放集在 EM 应力下的退化}
+  \caption{开放集认证在 EM 应力下的退化（Prototype 为主；Mahalanobis 见正文讨论）}
   \label{fig:ch5_os_em}
 \end{figure}
 
-\section{EM-CR 初步分析（非主方法）}
+\subsection{失效模式分析}
 
-扰动一致性微调（EM-CR）为初步探索。强 CFO + 全主干训练致 clean 83.3\%$\rightarrow$20.8\% 崩溃；保守设置（冻结主干、弱扰动）无稳定鲁棒增益。\textbf{不作为第三创新点核心}；后续宜采用课程式增强、teacher-student 等。
+\textbf{冻结关键数值：}CFO $\epsilon_{\mathrm{CFO}}=0.003$ 时，Prototype AUROC \textbf{0.492}，known accuracy \textbf{3.3\%}。
 
-表~\ref{tab:ch5_emcr} 为 debug suite 摘要。
+核心结论如下：
+\begin{enumerate}
+  \item AWGN 30\,dB、NBI 10\,dB 下 open-set 仍较稳定（AUROC 0.896 / 0.908），与闭集结论一致\cite{jian2020deeplearning_rf_fingerprinting,elmaghbub2021lora_wild}；
+  \item \textbf{CFO 0.003 同时摧毁 known 分类（3.3\%）与 unknown 拒识（AUROC 0.492）}，构成当前系统\textbf{最强 failure mode}\cite{chen2021lora_cfo,shen2022scalable_lora_rffi}；
+  \item 开放集问题不能脱离闭集几何：CFO 破坏嵌入结构后，任何阈值均难以兼顾 FAR/FRR\cite{lee2018mahalanobis,bendale2016open_set}；
+  \item Mahalanobis 在个别条件（如 filter drift 0.2，AUROC 0.946）略优于 Prototype，但 CFO 强应力下二者均显著退化，提示\textbf{波形级 CFO 补偿}优先于单纯更换评分器\cite{zhou2021robust_rffi_iotj,ahmed2024lora_rffi_survey}。
+\end{enumerate}
+
+%==============================================================================
+\section{EM-CR 扰动一致性训练初步分析（非主方法）}
+\label{sec:ch5_emcr}
+
+\subsection{动机与定位}
+
+除测试阶段 benchmark 外，本文亦对\textbf{扰动一致性正则（EM-CR）}做了初步探索：在 clean 视图与扰动视图间约束预测或嵌入一致性，期望提升 EM 鲁棒性\cite{cekic2020robust_wireless_fingerprinting,khosla2020supcon}。\textbf{必须强调：EM-CR 不是本章主方法，亦未形成可写入创新点的稳定增益}；下列结果为诚实负结果，供后续研究参考\cite{wang2022ood_survey}。
+
+\subsection{Smoke 实验：灾难性遗忘}
+
+首轮 smoke 实验采用\textbf{强 CFO 扰动 + 全主干微调 + 较长训练}。其结果是 clean 准确率从 \textbf{83.3\% 崩溃至 20.8\%}，呈现典型灾难性遗忘\cite{ben2010domain_adaptation,alshawabka2020exposing_fingerprint}。该结果表明：在 LoRa RFFI 小样本条件下，对主干参数同时施加强 CFO 增广与一致性损失，极易破坏第~\ref{ch:ch3}~章已学习的跨日表征。
+
+\subsection{Debug suite：保守设置无稳定增益}
+
+随后 debug suite 改为\textbf{冻结主干、仅微调分类头、3 epoch}，并在 64 windows/file 的轻量评估协议下比较变体 A--D（表~\ref{tab:ch5_emcr}）。
 
 \input{tables/ch5_table_emcr}
 
-\section{本章小结}
+\textbf{结论：}
+\begin{itemize}
+  \item 变体 A（clean-only FT）、B（EM-Aug CE）、D（stopgrad KL）clean 均约 79.2\%，AWGN 30\,dB 约 62.5\%，\textbf{无稳定鲁棒增益}；
+  \item 变体 C（weak CFO aug）在 AWGN 30\,dB 为 70.8\%，与 init 持平，CFO 强应力仍失效；
+  \item debug 协议使用 64 windows/file，clean 79.2\% vs 全量 256 windows/file 的 83.3\%，正文已注明协议差异，避免误读为「主结果下降」。
+\end{itemize}
 
-本章构建 EM benchmark 与 open-set 协议；CFO 为最强 failure mode；Prototype/Mahalanobis 优于 MSP/Energy；EM-CR 未达主方法标准。
+\textbf{禁止表述：}「EM-CR 显著提升鲁棒性」「EM-CR 是第三创新点核心」。后续更宜探索课程式扰动增强、teacher--student 蒸馏、冻结主干下的统计风格增强等方向\cite{ma2025contrastive_lora_rffi,wang2021tent}，而非在当前框架内强行包装 EM-CR 为成功方法。
+
+%==============================================================================
+\section{本章小结}
+\label{sec:ch5_summary}
+
+本章构建 LoRa RFFI \textbf{复杂电磁扰动 benchmark} 与 \textbf{开放集未知设备认证协议}，在第~\ref{ch:ch3}~章 Ours 模型上系统评估多种应力下的可靠性边界，主要结论如下：
+\begin{enumerate}
+  \item \textbf{CFO 与强 AWGN} 破坏最强；\textbf{NBI} 在 SIR 10--30\,dB 相对温和（闭集仍约 83--87.5\%）；
+  \item Ours 在 clean、AWGN 30\,dB、NBI 10\,dB 下显著优于 CNN-IQ（最大 +58.3\,pp）；CFO $\geq 0.003$ 下两者共同失效（均约 4.2\%）；
+  \item \textbf{Prototype / Mahalanobis} 在 clean open-set 上优于 MSP / Energy（AUROC 0.917 vs 0.425）；
+  \item CFO 0.003 下 known 3.3\% 与 AUROC 0.492 \textbf{双崩溃}，为当前系统最强 failure mode；
+  \item \textbf{EM-CR} 初步实验未达主方法标准（smoke 83.3$\rightarrow$20.8\%；debug 无稳定增益），作 future work，\textbf{不影响}第三创新点（评估协议 + 开放集 + 失效分析）的成立。
+\end{enumerate}
+
+全文三条主线至此闭合：第~\ref{ch:ch3}~章建模 $\rightarrow$ 第~\ref{ch:ch4}~章跨接收机校准 $\rightarrow$ 第~\ref{ch:ch5}~章复杂环境与开放集边界。下一章对全文工作进行总结并讨论不足与展望。

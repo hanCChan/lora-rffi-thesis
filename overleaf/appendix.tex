@@ -1,0 +1,168 @@
+% 附录 — 在 main.tex 中于 \appendix 之后 \input{appendix}
+
+\chapter{超参数与实现细节}
+\label{app:hyperparams}
+
+表~\ref{tab:app_hyperparams} 汇总全文主要实验的超参数与实现设置。各章详细协议差异见附录~\ref{app:protocol}。
+
+\begin{table}[htbp]
+  \centering
+  \caption{全文主要超参数与实现设置}
+  \label{tab:app_hyperparams}
+  \small
+  \begin{tabular}{llll}
+    \toprule
+    项目 & 第~\ref{ch:ch3}~章（Cross-day） & 第~\ref{ch:ch4}~章（Cross-RX） & 第~\ref{ch:ch5}~章（EM/Open-set） \\
+    \midrule
+    模型 & \texttt{F\_cross\_attn\_chirp\_plain} & 冻结 Ch3 主干 & 固定 Ch3 checkpoint \\
+    优化器 & Adam, lr $3{\times}10^{-3}$ & 无主干训练 & EM-CR: head-only FT \\
+    Batch size & 128 & --- & --- \\
+    Epochs & 80 & --- & EM-CR debug: 3 \\
+    Seeds & 5 & 3（主表） & OS: 3 unknown splits \\
+    OOB 归一化 & zscore（主实验） & zscore & zscore \\
+    投票 & mean-logits & mean-logits & mean-logits \\
+    窗口数/文件 & 可变（主实验） & block-disjoint & \textbf{256}（EM）；64（EM-CR debug） \\
+    类数 & 24 & 24 & 20 known + 4 unknown \\
+    Chance level & $\approx$4.17\% & $\approx$4.17\% & 闭集 4.17\%；OS 二分类 \\
+    代码分支 & \texttt{master} / Paper1 & Paper2 / RCPA & \texttt{thesis-em-openset} \\
+    冻结 commit & Paper1 v3 & Paper2 main & \texttt{f9dbe1c} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{第~\ref{ch:ch3}~章训练细节}
+
+输入为带内 IQ 窗口与对齐的 OOB 谱图；OOB 采用 per-file zscore 归一化。RF-HSTU 时序模块与 cross-attention 融合输出 256 维嵌入，经线性分类头得到 24 类 logits。数据增强在训练阶段仅含常规 IQ 归一化，不含第~\ref{ch:ch5}~章 EM 扰动。
+
+\subsection{第~\ref{ch:ch4}~章 RCPA-T 细节}
+
+源接收机 $R_s$ 上训练的主干与分类器冻结；目标接收机 $R_t$ 上每设备 $K$ 个 labeled windows 估计 $\boldsymbol{\mu}_c^{(t)}$。Support 与 query 在\textbf{块级不重叠}（block-disjoint）。推理时对 query 嵌入取最近目标原型：
+$\hat{y}=\arg\min_c \|z-\boldsymbol{\mu}_c^{(t)}\|_2$。
+
+\subsection{第~\ref{ch:ch5}~章 EM 与开放集细节}
+
+EM 扰动仅在测试阶段施加；采样率 $F_s=1\,\mathrm{MHz}$，LoRa 带宽 $B=125\,\mathrm{kHz}$。开放集阈值 $\tau$ 在 Day4 验证集上按 EER 或目标 FAR 选取。Prototype/Mahalanobis 的类统计量亦在验证集 known 样本上估计，避免测试泄露。
+
+%==============================================================================
+\chapter{三章实验协议摘要}
+\label{app:protocol}
+
+本章 condensed 自 \texttt{appendix/PROTOCOL\_AUDIT.md}，用于防止第~\ref{ch:ch3}--\ref{ch:ch5}~章协议混用。
+
+\section{第~\ref{ch:ch3}~章：OOB-guided RF-HSTU}
+
+\begin{itemize}
+  \item \textbf{问题：}Same-receiver \textbf{cross-day} 闭集识别。
+  \item \textbf{Split：}Train Day1--3 / Val Day4 / Test Day5；单一接收机。
+  \item \textbf{训练：}Source-only，无目标域校准，无 EM 训练。
+  \item \textbf{评估：}File-level mean-logits voting；5 seeds。
+  \item \textbf{主 claim：}Cross-day 75.0\% vs CNN 54.2\%。
+  \item \textbf{不是：}Cross-receiver 主结论；open-set；EM 主章。
+\end{itemize}
+
+\section{第~\ref{ch:ch4}~章：Cross-receiver + RCPA-T}
+
+\begin{itemize}
+  \item \textbf{问题：}Cross-receiver 闭集 + 少样本目标校准。
+  \item \textbf{Split：}Block-disjoint support/query；RX1$\leftrightarrow$RX2。
+  \item \textbf{校准：}每设备 $K$ 个 \textbf{labeled} target-receiver windows。
+  \item \textbf{主 claim：}$K{=}5/10/20$ $\rightarrow$ 58.3\% / 69.4\% / 75.0\%。
+  \item \textbf{不是：}Source-free；same-receiver cross-day 协议；EM/open-set。
+\end{itemize}
+
+\section{第~\ref{ch:ch5}~章：EM + Open-set}
+
+\begin{itemize}
+  \item \textbf{问题：}EM 闭集鲁棒性 + 开放集 unknown 拒识。
+  \item \textbf{模型：}Ch3 Ours，\textbf{无} EM 专项训练（主方法）。
+  \item \textbf{闭集 eval：}Day5 test；\textbf{256 windows/file}；seed0 主表。
+  \item \textbf{Open-set：}20 known + 4 unknown；3 split seeds；阈值在 val 选取。
+  \item \textbf{主 claim：}CFO 最强失效；Proto AUROC 0.917；EM-CR \textbf{非主方法}。
+  \item \textbf{不是：}Cross-receiver；RCPA-T；野外 unknown 型号。
+\end{itemize}
+
+\section{跨章数值对照（禁止错误对比）}
+
+\begin{table}[htbp]
+  \centering
+  \caption{跨章关键数值对照与协议差异说明}
+  \label{tab:app_cross_chapter}
+  \begin{tabular}{lll}
+    \toprule
+    数值 & 所在章 & 协议差异说明 \\
+    \midrule
+    75.0\% & Ch3 cross-day & 同 RX，Day5 test，5-seed 均值 \\
+    75.0\% & Ch4 RCPA-T $K{=}20$ & 跨 RX，需 $K$ 标签，block-disjoint \\
+    83.3\% & Ch5 EM clean & 同 RX Day5，256 win/file，seed0 \\
+    79.2\% & Ch5 EM-CR debug & 64 win/file，head-only，非主协议 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+%==============================================================================
+\chapter{补充消融与扩展实验引用}
+\label{app:ablation}
+
+本章列出正文未展开但支持各章结论的补充实验，便于答辩追问与后续复现。完整表格与 CSV 见本仓库 \texttt{assets/tables/} 及代码仓 \texttt{outputs/}、\texttt{experiments/} 目录。
+
+\section{第~\ref{ch:ch3}~章补充消融}
+
+\begin{table}[htbp]
+  \centering
+  \caption{第~\ref{ch:ch3}~章 Fusion 与 Chirp 消融摘要（File-Acc，\%）}
+  \label{tab:app_ch3_ablation}
+  \begin{tabular}{lcc}
+    \toprule
+    变体 & File-Acc & 备注 \\
+    \midrule
+    Concat fusion（无 chirp） & 9--18 & 表征 collapse \\
+    Cross-attn（无 chirp） & $\approx$75 & 稳定 \\
+    Cross-attn + chirp（Ours） & \textbf{75.0$\pm$5.3} & 主模型 \\
+    RF-HSTU 无 OOB & 66.7$\pm$3.4 & OOB 贡献明确 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{部署扩展：}距离/配置/位置 LOCO 结果见 \texttt{assets/tables/ch03/table3\_deployment\_shift.csv}；strict cross-receiver stress 见 \texttt{table4\_cross\_receiver\_stress.csv}。Outdoor LOCO 上 Hybrid 劣于 CNN，正文未过度声称 location-robust。
+
+\section{第~\ref{ch:ch4}~章补充 baseline}
+
+\begin{table}[htbp]
+  \centering
+  \caption{第~\ref{ch:ch4}~章 K-shot baseline 摘要（RX1$\rightarrow$RX2，\%）}
+  \label{tab:app_ch4_baselines}
+  \begin{tabular}{lccc}
+    \toprule
+    方法 & $K{=}1$ & $K{=}5$ & $K{=}10$ \\
+    \midrule
+    Source-only & --- & $\approx$20 & $\approx$20 \\
+    RCPA-S（源原型） & --- & 15.3 & --- \\
+    Linear probe & 33.3 & 59.0 & 65.7 \\
+    RCPA-T & 33.1 & 58.3 & 69.4 \\
+    Head FT & --- & 53.9 & 63.9 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+无标签 CORAL / mean-shift / TTA 等 baseline 约 20--25\%，表明无标签对齐在本设定下无效。OOB-Eq CORAL 诊断：RX probe 75.1\%$\rightarrow$35.6\%，进一步支持 OOB 纠缠假设。
+
+\section{第~\ref{ch:ch5}~章补充 EM 与 open-set 结果}
+
+\textbf{闭集 EM 全 sweep：}见 \texttt{assets/tables/ch05/em\_robustness\_summary.csv}；扰动族平均：AWGN 31.3\% / CFO 6.3\% / NBI 82.3\%。
+
+\textbf{Open-set under EM 全表：}见 \texttt{assets/tables/ch05/openset\_under\_em\_summary.csv}。除正文报告的 CFO 0.003 双崩溃外，Mixed AWGN+CFO 下 Proto AUROC 0.429、known 8.3\% 为复合应力最难工况。
+
+\textbf{EM-CR debug 完整记录：}见 \texttt{results/emcr\_debug\_20260628/} 与表~\ref{tab:ch5_emcr}。变体 C weak CFO 在 AWGN 30\,dB 为 70.8\%，但未改善 CFO$\geq$0.003 失效。
+
+\section{实验可复现性}
+
+代码仓库：\url{https://github.com/hanCChan/rf-hstu-lora}，分支 \texttt{thesis-em-openset}。第~\ref{ch:ch5}~章实验 commit：\texttt{f9dbe1c}。原始 OSU LoRa 数据与 checkpoint 需自行获取；本仓库 \texttt{assets/figures/} 为最终版图表快照。
+
+复现入口：
+\begin{itemize}
+  \item Ch3：\texttt{outputs/paper\_ready\_v3/final\_tables/}
+  \item Ch4：\texttt{experiments/cross\_receiver\_calibration/results/paper2\_main/}
+  \item Ch5：\texttt{experiments/em\_robustness\_openset/results/}
+\end{itemize}
+
+Core-change 审计（Ch5 默认推理 83.33\%）：\texttt{experiments/em\_robustness\_openset/CORE\_CHANGE\_AUDIT.md}。
