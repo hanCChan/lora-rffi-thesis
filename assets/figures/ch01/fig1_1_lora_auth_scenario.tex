@@ -1,0 +1,47 @@
+% Fig 1-1 LoRa 物联网射频指纹认证应用场景（TikZ 草图）
+% 编译: xelatex fig1_1_lora_auth_scenario.tex
+% 或 Overleaf 中 \input{assets/figures/ch01/fig1_1_lora_auth_scenario.tex}
+\documentclass[border=2pt]{standalone}
+\usepackage[UTF8,fontset=fandol]{ctex}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,decorations.pathmorphing}
+
+\begin{document}
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw, rounded corners, align=center, minimum width=2.2cm, minimum height=0.9cm},
+  arr/.style={-{Stealth[length=2mm]}, thick},
+  bad/.style={red!70!black},
+  good/.style={green!50!black}
+]
+
+% LoRa 终端
+\node[box, fill=blue!8] (dev1) {已知 LoRa\\终端设备};
+\node[box, fill=blue!8, below=0.4cm of dev1] (dev2) {未知/伪装\\终端设备};
+
+% 信道与扰动
+\node[box, fill=orange!10, right=1.8cm of dev1, minimum width=2.5cm] (channel) {无线信道\\（多径、噪声）};
+\node[box, fill=orange!15, above=0.3cm of channel, minimum width=2.2cm] (em) {电磁扰动\\AWGN/CFO/NBI};
+
+% 网关
+\node[box, fill=gray!12, right=1.8cm of channel, minimum width=2.6cm] (gw) {网关接收机\\IQ + 带外谱采集};
+
+% 认证模块
+\node[box, fill=purple!10, right=1.8cm of gw, minimum width=2.8cm] (auth) {射频指纹认证\\嵌入提取 + 评分};
+
+% 决策
+\node[box, fill=green!12, right=1.6cm of auth, minimum width=1.8cm] (accept) {接受\\（已知设备）};
+\node[box, fill=red!10, below=0.5cm of accept, minimum width=1.8cm] (reject) {拒识\\（未知设备）};
+
+\draw[arr] (dev1.east) -- (channel.west);
+\draw[arr] (dev2.east) -- (channel.west);
+\draw[arr, decorate, decoration={snake, amplitude=0.6mm, segment length=3mm}] (channel.east) -- (gw.west);
+\draw[arr, dashed, bad] (em.south) -- (channel.north);
+\draw[arr] (gw.east) -- (auth.west);
+\draw[arr, good] (auth.east) -- (accept.west);
+\draw[arr, bad] (auth.south) |- (reject.west);
+
+\node[below=0.8cm of channel, align=center, text=gray] {部署偏移：跨日期 / 跨接收机};
+
+\end{tikzpicture}
+\end{document}

@@ -1,22 +1,19 @@
 # 硕士学位论文提纲
 
-## 题目（候选）
+## 题目（已定）
 
 **中文：** 面向复杂部署环境的 LoRa 设备射频指纹鲁棒认证方法研究
 
-**英文：** Robust LoRa Radio-Frequency Fingerprint Authentication under Complex Deployment Conditions
+**英文：** Research on Robust LoRa Radio-Frequency Fingerprint Authentication under Complex Deployment Conditions
 
-**代码与实验仓库：** `hanCChan/rf-hstu-lora`（分支 `thesis-em-openset`，commit `f9dbe1c`）
+**主写作仓：** https://github.com/hanCChan/lora-rffi-thesis  
+**实验来源仓：** https://github.com/hanCChan/rf-hstu-lora（分支 `thesis-em-openset`）
 
 ---
 
-## 摘要结构（待正式撰写）
+## 摘要结构
 
-1. 背景：LoRa 物联网设备认证需求与射频指纹（RFFI）思路；
-2. 问题：跨日期漂移、跨接收机失配、复杂电磁扰动与未知设备；
-3. 方法：OOB-guided RF-HSTU；跨接收机诊断与 RCPA-T；EM benchmark 与开放集认证；
-4. 结果：跨日 75.0% vs CNN 54.2%；RCPA-T K=20 75.0%；EM 下 CFO 为最强失效模式；Prototype open-set AUROC 0.917；
-5. 结论与展望。
+见 `abstract_cn.md`、`abstract_en.md`；总稿见 `thesis_main.md`。
 
 ---
 
@@ -36,38 +33,31 @@
 ## 三条创新点主线
 
 ```text
-创新点一（第 3 章）
-  OOB-guided cross-attentive RF-HSTU
-  → same-receiver / cross-day 鲁棒闭集识别
-
-创新点二（第 4 章）
-  Cross-receiver diagnosis + RCPA-T
-  → receiver mismatch 诊断与少样本目标接收机校准
-
-创新点三（第 5 章）
-  EM perturbation benchmark + open-set authentication
-  → 复杂电磁环境下认证可靠性评估与 embedding-based 拒识
+创新点一（第 3 章）→ same-receiver / cross-day
+创新点二（第 4 章）→ cross-receiver diagnosis + RCPA-T
+创新点三（第 5 章）→ EM benchmark + open-set（非 EM-CR 成功）
 ```
 
 ---
 
-## 图表规划
+## 资产目录
 
-- 第 3 章：架构图 1；主结果表 1；消融表 1；部署/距离图 2
-- 第 4 章：诊断四联图 1；RCPA shot curve 1；主表 2–3
-- 第 5 章：EM 曲线 1；CNN 对比 3；open-set 3；under-EM 3
-
-详见 `THESIS_FIGURE_TABLE_LIST.md`。
+| 类型 | 路径 |
+|------|------|
+| 图表实体 | `assets/figures/`、`assets/tables/` |
+| 术语 | `references/TERMINOLOGY.md` |
+| 参考文献 | `references/thesis_refs.bib` |
+| Overleaf | `overleaf/`、`thesis_overleaf_pack.zip` |
+| 合并总稿 | `thesis_main.md` |
 
 ---
 
 ## 写作原则
 
-1. Claim 与实验一一对应，不夸大「完全解决」；
-2. Paper 1 / Paper 2 / 第 5 章边界清晰，不混用协议；
-3. EM-CR 写为 preliminary，不作第三创新点核心；
-4. 跨接收机 limitation 在第 3 章末引出第 4 章；
-5. 第 4 章末引出复杂部署场景下的第 5 章。
+1. Claim 与实验一一对应；
+2. 三章协议不混用（见 `appendix/PROTOCOL_AUDIT.md`）；
+3. EM-CR 写 preliminary；
+4. 图题表题中文为主（见 `references/TERMINOLOGY.md`）。
 
 ---
 
@@ -75,8 +65,8 @@
 
 | 文件 | 用途 |
 |------|------|
-| `THESIS_INNOVATION_SUMMARY.md` | 创新点与贡献陈述 |
-| `THESIS_EXPERIMENT_MAP.md` | 实验—章节映射 |
-| `THESIS_FIGURE_TABLE_LIST.md` | 图表清单 |
-| `THESIS_DEFENSE_QA.md` | 答辩问答 |
-| `chapters/chapter*.md` | 各章正文草稿 |
+| `THESIS_INNOVATION_SUMMARY.md` | 创新点与贡献 |
+| `THESIS_EXPERIMENT_MAP.md` | 实验映射 |
+| `THESIS_FIGURE_TABLE_LIST.md` | 图表清单（含 assets 路径） |
+| `appendix/defense_qa.md` | 答辩 Q&A |
+| `appendix/PROTOCOL_AUDIT.md` | 协议审计 |

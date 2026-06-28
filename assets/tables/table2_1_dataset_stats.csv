@@ -1,0 +1,8 @@
+subset,protocol,receivers,days,devices,files,files_per_device,windows_per_file_typical,chapters,notes
+cross_day_main,cross_day_source_only,RX0,Day1-5,24,120,5,2441,"Ch3,Ch5","Train Day1-3 Val Day4 Test Day5"
+cross_day_oracle,oracle_target_val,RX0,Day1-5,24,144,,2441,Appendix,oracle target validation
+cross_rx_rx1_to_rx2,cross_receiver_source_only,RX1->RX2,,24,72,3,2441,Ch4,rx1_to_rx2_source_only.csv
+cross_rx_rx2_to_rx1,cross_receiver_source_only,RX2->RX1,,24,72,3,2441,Ch4,rx2_to_rx1_source_only.csv
+same_rx_upper_bound,upper_bound_same_receiver,RX1 or RX2,,24,72,3,2441,Ch4 appendix,upper bound
+open_set_ch5,open_set_split,RX0 Day5,Day5,20+4 unknown,24 test,,256,Ch5,3 unknown split seeds
+em_perturbation_ch5,synthetic EM eval,RX0 Day5,Day5,24 closed / 20+4 open,,,256,Ch5,eval only perturbation

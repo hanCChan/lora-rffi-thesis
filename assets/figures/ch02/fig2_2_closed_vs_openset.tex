@@ -1,0 +1,41 @@
+% Fig 2-2 闭集识别 vs 开放集认证流程
+\documentclass[border=2pt]{standalone}
+\usepackage[UTF8,fontset=fandol]{ctex}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit}
+
+\begin{document}
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw, rounded corners, align=center, minimum width=3.2cm, minimum height=0.85cm},
+  arr/.style={-{Stealth[length=2mm]}, thick}
+]
+
+\node[box, fill=blue!8] (input) {测试信号窗口};
+
+% Closed-set branch
+\node[box, fill=green!10, below left=1.2cm and 0.2cm of input] (closed) {闭集识别\\（Closed-set）};
+\node[box, fill=green!8, below=0.5cm of closed] (cls) {分类器：\\在已知 $N$ 类中 argmax};
+\node[box, fill=green!12, below=0.5cm of cls] (out_c) {输出：设备类别 $y \in \{1,\ldots,N\}$};
+
+% Open-set branch
+\node[box, fill=orange!12, below right=1.2cm and 0.2cm of input] (open) {开放集认证\\（Open-set）};
+\node[box, fill=orange!8, below=0.5cm of open] (score) {嵌入 + 评分函数\\（Prototype / Mahalanobis 等）};
+\node[box, fill=orange!10, below=0.5cm of score] (thresh) {阈值判决：\\得分 vs 验证集阈值};
+\node[box, fill=green!12, below left=0.4cm and -0.8cm of thresh] (known) {已知设备\\（接受）};
+\node[box, fill=red!10, below right=0.4cm and -0.8cm of thresh] (unk) {未知设备\\（拒识）};
+
+\draw[arr] (input.south) -- ++(0,-0.5) -| (closed.north);
+\draw[arr] (input.south) -- ++(0,-0.5) -| (open.north);
+\draw[arr] (closed) -- (cls);
+\draw[arr] (cls) -- (out_c);
+\draw[arr] (open) -- (score);
+\draw[arr] (score) -- (thresh);
+\draw[arr] (thresh) -- (known);
+\draw[arr] (thresh) -- (unk);
+
+\node[align=left, anchor=north] at (0,-6.2) {闭集假设：测试设备 $\in$ 登记设备集合\\
+开放集：测试设备可能未登记，需同时完成识别与拒识};
+
+\end{tikzpicture}
+\end{document}
