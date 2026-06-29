@@ -1,5 +1,5 @@
 % !TEX program = xelatex
-% 硕士学位论文扩写版 v1 — XeLaTeX + BibTeX（编译两遍 xelatex + bibtex + 两遍 xelatex）
+% 编译：xelatex → bibtex main → xelatex ×2（或 latexmk -xelatex main.tex）
 \documentclass[12pt,a4paper,openany,fontset=fandol]{ctexbook}
 
 \usepackage{geometry}
@@ -7,24 +7,28 @@
 \usepackage{amsmath,amssymb,amsfonts}
 \usepackage{graphicx}
 \usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{makecell}
+\usepackage{threeparttable}
 \usepackage{multirow}
 \usepackage{array}
 \usepackage{setspace}
 \usepackage{caption}
 \usepackage{subcaption}
 \usepackage{placeins}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage[hidelinks]{hyperref}
 \usepackage{cleveref}
 
 \onehalfspacing
 \setlength{\parindent}{2em}
-% 紧凑浮动体，避免图独占半页
-\setlength{\textfloatsep}{12pt plus 2pt minus 4pt}
-\setlength{\floatsep}{10pt plus 2pt minus 3pt}
-\setlength{\intextsep}{10pt plus 2pt minus 3pt}
+\setlength{\textfloatsep}{10pt plus 2pt minus 4pt}
+\setlength{\floatsep}{8pt plus 2pt minus 3pt}
+\setlength{\intextsep}{8pt plus 2pt minus 3pt}
 
-\graphicspath{{../assets/figures/ch01/}{../assets/figures/ch02/}{figures/ch3/}{figures/ch4/}{figures/ch5/}}
+\graphicspath{{figures/ch3/}{figures/ch4/}{figures/ch5/}}
 
 \renewcommand{\thefigure}{\thechapter.\arabic{figure}}
 \renewcommand{\thetable}{\thechapter.\arabic{table}}
@@ -35,7 +39,10 @@
 
 \begin{document}
 
+% ===== 封面（不显示页码）=====
+\pagenumbering{gobble}
 \begin{titlepage}
+  \thispagestyle{empty}
   \centering
   \vspace*{1.5cm}
   {\LARGE 硕士学位论文}\\[1.2cm]
@@ -49,14 +56,20 @@
   \vfill
 \end{titlepage}
 
+% ===== 前置部分（罗马页码从摘要起为 I）=====
 \frontmatter
+\pagenumbering{Roman}
+\setcounter{page}{1}
 \input{frontmatter/abstract_cn}
 \input{frontmatter/abstract_en}
 \tableofcontents
 \listoffigures
 \listoftables
 
+% ===== 正文 =====
 \mainmatter
+\pagenumbering{arabic}
+\setcounter{page}{1}
 \input{chapters/chapter01}
 \FloatBarrier
 \input{chapters/chapter02}
@@ -69,11 +82,15 @@
 \FloatBarrier
 \input{chapters/chapter06}
 
+% ===== 参考文献（必须在附录之前，且需 bibtex）=====
+\cleardoublepage
+\phantomsection
+\addcontentsline{toc}{chapter}{参考文献}
+\bibliographystyle{unsrtnat}
+\bibliography{refs}
+
+% ===== 附录 =====
 \appendix
 \input{appendix}
-
-\backmatter
-\bibliographystyle{plainnat}
-\bibliography{refs}
 
 \end{document}

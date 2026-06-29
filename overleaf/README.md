@@ -1,67 +1,47 @@
-# Overleaf 使用说明
+# Overleaf 编译说明（质量修复版）
 
-## 上传方式
+## 必设项（Menu）
 
-**方式 A：上传 ZIP（推荐）**
+| 设置 | 值 |
+|------|-----|
+| **Compiler** | **XeLaTeX** |
+| **Main document** | **main.tex** |
+| **TeX Live** | Latest |
 
-1. 下载或解压 `thesis_overleaf_pack.zip`
-2. 打开 [Overleaf](https://www.overleaf.com) → New Project → Upload Project
-3. 选择 zip 文件上传
+## 参考文献 `[?]` 修复说明
 
-**方式 B：Git 同步**
+正文出现 `[?]` 是因为 **BibTeX 未执行** 或参考文献在附录之后未输出。
 
-本目录在仓库 `lora-rffi-thesis/overleaf/` 下，可将 Overleaf 项目链接到 GitHub 仓库同步。
+当前 `main.tex` 已：
+- 将 `\bibliography{refs}` 移至**附录之前**
+- 使用 `\bibliographystyle{unsrtnat}` + `natbib`
+- `refs.bib` 含 111 条，与正文 cite key 一致（`python3 scripts/check_bib_keys.py` → missing 0）
 
-## 编译设置
+**首次上传或改 bib 后请：**
 
-| 项 | 值 |
-|----|-----|
-| Compiler | **XeLaTeX** |
-| Main document | `main.tex` |
-| 编译次数 | 2 遍（生成目录与交叉引用） |
+1. Menu → **Recompile from scratch**
+2. 确认 Logs 中有 `bibtex main` 且无 `undefined citations`
+3. PDF 末尾应出现「参考文献」章节
 
-Overleaf：Menu → Settings → Compiler → XeLaTeX
+若仍 `[?]`：检查 Project 根目录是否有 `refs.bib`，且与 `main.tex` 同级目录结构正确。
 
-## 目录结构
+## 图片占位框
 
-```text
-main.tex                 # 主文件
-frontmatter/             # 中英文摘要
-chapters/                # 第 1--6 章
-tables/                  # 表格
-figures/ch3|ch4|ch5/     # 已嵌入 PDF 图（17 张）
-refs.bib                 # 参考文献（待扩充）
+图 2-1、2-2 已改为 **TikZ 内嵌**（`figures/ch02/*_tikz.tex`），不再依赖外部 PDF，不会出现「见图 / 待编译」占位文字。
+
+## 表格
+
+表 2-1 使用 `tabularx` + `makecell` + `threeparttable`，列宽自适应 `\textwidth`。
+
+## 页码
+
+封面 `\pagenumbering{gobble}`；摘要从罗马数字 I 起；正文从阿拉伯数字 1 起。已取消封面后多余空白页。
+
+## 本地完整编译
+
+```bash
+cd /path/to/lora-rffi-thesis
+chmod +x build/build_v2.sh
+./build/build_v2.sh
+# 输出 build/thesis_expanded_v2.pdf
 ```
-
-## 与 Markdown 写作包关系
-
-| 格式 | 路径 |
-|------|------|
-| Markdown 草稿 | 仓库根目录 `chapters/*.md` |
-| LaTeX Overleaf | 本目录 `chapters/*.tex` |
-
-内容一致，LaTeX 版含图表引用与学校封面占位。
-
-## 待人工完成
-
-1. **封面**：按北航硕士模板替换 `main.tex` 中 `titlepage`
-2. **参考文献**：补充 `refs.bib` 并在正文添加 `\cite`
-3. **第 2 章** Table 2-1 数据集统计（待从 manifest 生成）
-4. **页眉页脚**：按学院格式添加 `fancyhdr` 等
-5. **查重前**：核对与 Paper 1/2 重复段落，毕设应整合叙述而非整段复制英文论文
-
-## 实验与数值来源
-
-- 代码：`https://github.com/hanCChan/rf-hstu-lora` 分支 `thesis-em-openset`
-- Commit：`f9dbe1c`（第 5 章实验）、`b4f50f1`（写作包）
-
-## 常见问题
-
-**Q: 编译报错 fontset？**  
-Overleaf 上 `ctexbook` 使用 `fontset=fandol`（已在 main.tex 设置）。
-
-**Q: 找不到图片？**  
-确认 `figures/ch3|ch4|ch5/` 下 PDF 已上传；勿只上传 tex 不含 figures。
-
-**Q: 参考文献空白？**  
-正文暂未大量 `\cite`；可改用 `biblatex` 或手动 `\begin{thebibliography}`。

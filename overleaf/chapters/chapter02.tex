@@ -29,14 +29,8 @@ CSS 将每个信息符号映射为一段带宽 $B$ 内的线性调频（chirp）
 
 \begin{figure}[htbp]
   \centering
-  \IfFileExists{../../assets/figures/ch02/fig2_1_lora_css_chirp.pdf}{%
-    \includegraphics[width=0.82\linewidth]{../../assets/figures/ch02/fig2_1_lora_css_chirp.pdf}%
-  }{%
-    \fbox{\parbox{0.82\linewidth}{\centering\vspace{1.8cm}
-    \textbf{见图2-1}\\[0.4em]
-    LoRa CSS 线性调频 chirp 时频示意图\\
-    \small（源文件：\texttt{assets/figures/ch02/fig2\_1\_lora\_css\_chirp.tex}，待编译为 PDF 嵌入）
-    \vspace{1.8cm}}}%
+  \resizebox{0.92\textwidth}{!}{%
+    \input{figures/ch02/fig2_1_lora_css_chirp_tikz.tex}%
   }
   \caption{LoRa CSS 线性调频 chirp 时频示意图}
   \label{fig:ch2_chirp}
@@ -133,14 +127,8 @@ CSS 将每个信息符号映射为一段带宽 $B$ 内的线性调频（chirp）
 
 \begin{figure}[htbp]
   \centering
-  \IfFileExists{../../assets/figures/ch02/fig2_2_closed_vs_openset.pdf}{%
-    \includegraphics[width=0.88\linewidth]{../../assets/figures/ch02/fig2_2_closed_vs_openset.pdf}%
-  }{%
-    \fbox{\parbox{0.88\linewidth}{\centering\vspace{1.8cm}
-    \textbf{见图2-2}\\[0.4em]
-    闭集识别与开放集认证流程对比\\
-    \small（源文件：\texttt{assets/figures/ch02/fig2\_2\_closed\_vs\_openset.tex}）
-    \vspace{1.8cm}}}%
+  \resizebox{0.95\textwidth}{!}{%
+    \input{figures/ch02/fig2_2_closed_vs_openset_tikz.tex}%
   }
   \caption{闭集识别与开放集认证流程对比}
   \label{fig:ch2_openset}
@@ -255,22 +243,38 @@ Cross-day 主实验使用室内单接收机 \textbf{RX0}（manifest 中 \texttt{
   \centering
   \caption{OSU LoRa 数据集与本文实验子集统计}
   \label{tab:ch2_dataset}
-  \small
-  \begin{tabular}{@{}p{1.8cm}p{2.2cm}p{1.3cm}ccccc p{1.5cm}@{}}
+  \footnotesize
+  \setlength{\tabcolsep}{3pt}
+  \renewcommand{\arraystretch}{1.15}
+  \begin{threeparttable}
+  \begin{tabularx}{\textwidth}{%
+    >{\raggedright\arraybackslash}p{1.5cm}
+    >{\raggedright\arraybackslash}X
+    >{\centering\arraybackslash}p{1.25cm}
+    >{\centering\arraybackslash}p{1.2cm}
+    >{\centering\arraybackslash}p{0.85cm}
+    >{\centering\arraybackslash}p{0.85cm}
+    >{\centering\arraybackslash}p{0.95cm}
+    >{\centering\arraybackslash}p{1.0cm}
+    >{\centering\arraybackslash}p{1.1cm}%
+  }
     \toprule
-    实验子集 & 协议名称 & 接收机 & 采集日 & 设备数 & 文件数 & 每设备文件 & 窗口/文件 & 使用章节 \\
+    \makecell{实验\\子集} & 协议名称 & 接收机 & 采集日 & 设备数 & 文件数 & \makecell{每设备\\文件} & \makecell{窗口/\\文件} & 使用章节 \\
     \midrule
-    Cross-day 主实验 & \texttt{cross\_day\_source\_only} & RX0 & Day1--5 & 24 & 120 & 5 & $\sim$2441 & 第3、5章 \\
-    Cross-day oracle & \texttt{oracle\_target\_val} & RX0 & Day1--5 & 24 & 144 & --- & $\sim$2441 & 附录 \\
-    Cross-RX RX1$\rightarrow$RX2 & \texttt{cross\_receiver\_source\_only} & RX1$\rightarrow$RX2 & 跨日合并 & 24 & 72 & 3 & $\sim$2441 & 第4章 \\
-    Cross-RX RX2$\rightarrow$RX1 & \texttt{cross\_receiver\_source\_only} & RX2$\rightarrow$RX1 & 跨日合并 & 24 & 72 & 3 & $\sim$2441 & 第4章 \\
-    同 RX 上界 & \texttt{upper\_bound\_same\_receiver} & RX1/RX2 & --- & 24 & 72 & 3 & $\sim$2441 & 第4章附录 \\
-    Open-set & open-set split & RX0, Day5 & Day5 & 20+4 & 24 test & --- & 256 & 第5章 \\
-    EM perturbation & 合成扰动 eval & RX0, Day5 & Day5 & 24/20+4 & 同 test & --- & 256 & 第5章 \\
+    \makecell[l]{Cross-day\\主实验} & \texttt{cross\_day\_source\_only} & RX0 & Day1--5 & 24 & 120 & 5 & $\sim$2441 & 第3、5章 \\
+    \makecell[l]{Cross-day\\oracle} & \texttt{oracle\_target\_val} & RX0 & Day1--5 & 24 & 144 & -- & $\sim$2441 & 附录 \\
+    \makecell[l]{Cross-RX\\RX1$\to$RX2} & \texttt{cross\_receiver\_source\_only} & RX1$\to$RX2 & 跨日 & 24 & 72 & 3 & $\sim$2441 & 第4章 \\
+    \makecell[l]{Cross-RX\\RX2$\to$RX1} & \texttt{cross\_receiver\_source\_only} & RX2$\to$RX1 & 跨日 & 24 & 72 & 3 & $\sim$2441 & 第4章 \\
+    \makecell[l]{同RX\\上界} & \texttt{upper\_bound\_same\_rx} & RX1/RX2 & -- & 24 & 72 & 3 & $\sim$2441 & 第4章附录 \\
+    Open-set & \texttt{open-set split} & RX0 & Day5 & 20+4 & 24 & -- & 256 & 第5章 \\
+    \makecell[l]{EM\\扰动} & \texttt{synthetic EM eval} & RX0 & Day5 & 24/20+4 & 同test & -- & 256 & 第5章 \\
     \bottomrule
-  \end{tabular}
-  \\[0.4em]
-  \footnotesize 注：Cross-day 划分 Train Day1--3 / Val Day4 / Test Day5；Open-set 含 3 组 unknown split seeds；EM 扰动仅在测试阶段施加。
+  \end{tabularx}
+  \begin{tablenotes}
+    \footnotesize
+    \item 注：Cross-day 划分 Train Day1--3 / Val Day4 / Test Day5；Open-set 含 3 组 unknown split seeds；EM 扰动仅在测试阶段施加。
+  \end{tablenotes}
+  \end{threeparttable}
 \end{table}
 
 %==============================================================================

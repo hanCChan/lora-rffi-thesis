@@ -1,0 +1,22 @@
+% TikZ 片段：闭集 vs 开放集流程
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw, rounded corners, align=center, minimum width=2.8cm, minimum height=0.8cm},
+  arr/.style={-{Stealth[length=2mm]}, thick}
+]
+  \node[box, fill=blue!8] (input) {测试信号窗口};
+  \node[box, fill=green!10, below left=1.0cm and 0.1cm of input] (closed) {闭集识别};
+  \node[box, fill=green!8, below=0.45cm of closed] (cls) {已知 $N$ 类 argmax};
+  \node[box, fill=green!12, below=0.45cm of cls] (out_c) {输出类别 $y$};
+  \node[box, fill=orange!12, below right=1.0cm and 0.1cm of input] (open) {开放集认证};
+  \node[box, fill=orange!8, below=0.45cm of open] (score) {嵌入 + 评分函数};
+  \node[box, fill=orange!10, below=0.45cm of score] (thresh) {阈值判决};
+  \node[box, fill=green!12, below left=0.35cm and -0.6cm of thresh] (known) {已知（接受）};
+  \node[box, fill=red!10, below right=0.35cm and -0.6cm of thresh] (unk) {未知（拒识）};
+  \draw[arr] (input.south) -- ++(0,-0.35) -| (closed.north);
+  \draw[arr] (input.south) -- ++(0,-0.35) -| (open.north);
+  \draw[arr] (closed) -- (cls) -- (out_c);
+  \draw[arr] (open) -- (score) -- (thresh);
+  \draw[arr] (thresh) -- (known);
+  \draw[arr] (thresh) -- (unk);
+\end{tikzpicture}
